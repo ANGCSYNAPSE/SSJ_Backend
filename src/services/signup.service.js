@@ -90,6 +90,8 @@ async function feeOf(pending) {
     nextMax: next.max,
     /** The account can be created once at least the minimum is paid. */
     canComplete: paid >= rules.minimum,
+    /** Online payment is not working just now: the person may skip it and pay later. */
+    paused: env.paymentsPaused,
   };
 }
 
@@ -312,7 +314,7 @@ export const SignupService = {
    * password and no emailed code: it starts at the details step. They can set a password later from "Forgot
    * password". The account itself is still only created after the minimum fee is paid.
    */
-  async startWithGoogle({ profile, mobile, referralCode }) {
+  async startWithGoogle({ profile, mobile, referralCode, category }) {
     const email = profile.email;
     const [byEmail, byMobile] = await Promise.all([UserModel.findByEmail(email), UserModel.findByMobile(mobile)]);
     const conflicts = [];
@@ -345,14 +347,19 @@ export const SignupService = {
          WHERE id = $1 RETURNING *`,
         [existing.id, mobile, profile.sub, String(PENDING_DAYS)],
       );
+      // They chose again how to join (left out entirely, the earlier choice stands). Details saved for another choice no
+      // longer apply.
+      if (category !== undefined && (pending.category ?? null) !== category) {
+        [pending] = await sql(`UPDATE pending_signups SET category = $2, profile = NULL, details_saved_at = NULL WHERE id = $1 RETURNING *`, [pending.id, category]);
+      }
     } else {
       // No password was chosen: the stored one is random and nobody knows it.
       const unusablePassword = await bcrypt.hash(randomBytes(32).toString("hex"), env.bcryptRounds);
       const fullName = profile.name.length >= 2 ? profile.name : email.split("@")[0].padEnd(2, "x");
       [pending] = await sql(
-        `INSERT INTO pending_signups (full_name, email, mobile, password_hash, become_member, email_verified_at, google_sub)
-         VALUES ($1, $2, $3, $4, FALSE, NOW(), $5) RETURNING *`,
-        [fullName, email, mobile, unusablePassword, profile.sub],
+        `INSERT INTO pending_signups (full_name, email, mobile, password_hash, become_member, email_verified_at, google_sub, category)
+         VALUES ($1, $2, $3, $4, FALSE, NOW(), $5, $6) RETURNING *`,
+        [fullName, email, mobile, unusablePassword, profile.sub, category ?? null],
       );
     }
     if (referralCode !== undefined) await keepReferralCode(pending.id, referral);
@@ -512,15 +519,16 @@ export const SignupService = {
 
   /**
    * Creates the account once the email is verified, the details are saved and at least the minimum is
-   * paid. Also what a returning person reaches when they paid but the page was lost before the account
+   * paid (or, while online payment is paused, the person chose to skip it). Also what a returning person reaches when they paid but the page was lost before the account
    * was made. Returns { user, accessToken }; the caller issues the refresh token.
    */
-  async complete(pendingId) {
+  async complete(pendingId, { skipPayment = false } = {}) {
     const pending = await loadPending(pendingId);
     if (!pending.email_verified_at) throw ApiError.badRequest("Please verify your email first.");
     if (!pending.details_saved_at) throw ApiError.badRequest("Please finish your details first.");
     const fee = await feeOf(pending);
-    if (!fee.canComplete) throw ApiError.badRequest(`Please pay at least ₹${fee.minimum} to finish.`);
+    const skipped = !fee.canComplete && skipPayment && env.paymentsPaused;
+    if (!fee.canComplete && !skipped) throw ApiError.badRequest(`Please pay at least ₹${fee.minimum} to finish.`);
 
     const free = isFree(pending);
     const result = await AuthService.createAccount({
@@ -575,7 +583,9 @@ export const SignupService = {
       title: free ? "Welcome, volunteer" : "Welcome to Shyam Jagat",
       message: free
         ? "Thank you for offering your time. Your volunteer registration is with our team; we will be in touch when seva begins in your area. Jai Shri Shyam!"
-        : `Your account is ready and your payment of ₹${fee.paid.toLocaleString("en-IN")} was received. Jai Shri Shyam!`,
+        : skipped
+          ? "Your account is ready. The registration fee is still pending: online payment is not working just now, and you can pay it later from your profile. Jai Shri Shyam!"
+          : `Your account is ready and your payment of ₹${fee.paid.toLocaleString("en-IN")} was received. Jai Shri Shyam!`,
       link: "/profile",
       dedupeKey: "welcome",
     });

@@ -125,6 +125,7 @@ export async function feeStatusFor(userId) {
     nextMax: next.max,
     lastPaidAt,
     receipt: lastReceipt,
+    paused: env.paymentsPaused,
   };
 }
 

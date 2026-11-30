@@ -40,7 +40,8 @@ export const AuthService = {
     ]);
     // Admins never pay a fee. A volunteer who has paid nothing is "free": not held back, not reminded (they may pay later to become a member).
     const registrationFee = user.role === "admin" ? "paid" : volunteer && paid <= 0 ? "free" : feeState(paid, fee);
-    return { ...user, profiles, volunteer: toVolunteer(volunteer) ?? undefined, registrationFee };
+    // While online payment is paused, the site does not hold anyone back, or remind them, for an unpaid fee.
+    return { ...user, profiles, volunteer: toVolunteer(volunteer) ?? undefined, registrationFee, paymentsPaused: env.paymentsPaused };
   },
 
   /**

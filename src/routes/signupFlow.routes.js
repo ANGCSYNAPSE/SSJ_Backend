@@ -95,7 +95,7 @@ async function sendAccount(req, res, result) {
  * /api/v1/auth/signup/complete:
  *   post:
  *     tags: [Auth]
- *     summary: Create the account for a verified signup that has already paid (someone who returned after paying)
+ *     summary: Create the account for a verified signup that has already paid, or, with { skipPayment true } while online payment is paused, one that skips it
  *     responses:
  *       201: { description: "{ user, accessToken }" }
  */
@@ -176,6 +176,7 @@ signupFlowRouter.post(
   authLimiter,
   validate(resendSchema),
   asyncHandler(async (req, res) => {
-    await sendAccount(req, res, await SignupService.complete(req.validated.pendingId));
+    // `skipPayment` is honoured only while online payment is paused.
+    await sendAccount(req, res, await SignupService.complete(req.validated.pendingId, { skipPayment: req.body?.skipPayment === true }));
   }),
 );

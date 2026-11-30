@@ -60,6 +60,9 @@ export const env = {
   // Where a message sent through the website's contact form is emailed.
   contactInbox: process.env.CONTACT_INBOX_EMAIL ?? "shyamjagatindia@gmail.com",
   siteUrl: (process.env.SITE_URL ?? "http://localhost:3000").replace(/\/+$/, ""),
+  // While online payment is not working, a person may skip the registration fee and pay it later; nobody is held back for
+  // not having paid. Switch payments back on by setting PAYMENTS_PAUSED=false. (Tests expect payment, unless they say so.)
+  paymentsPaused: process.env.PAYMENTS_PAUSED ? process.env.PAYMENTS_PAUSED === "true" : process.env.NODE_ENV !== "test",
   // The old one-step signup skips the email code and the payment, so it stays off unless a test needs it.
   allowDirectSignup: process.env.ALLOW_DIRECT_SIGNUP === "true",
   passwordResetTtlMinutes: Number(process.env.PASSWORD_RESET_TTL_MINUTES ?? 30),
