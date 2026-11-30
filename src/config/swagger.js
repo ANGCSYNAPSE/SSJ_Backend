@@ -5,10 +5,10 @@ const options = {
   definition: {
     openapi: "3.0.3",
     info: {
-      title: "Shree Shyam Jagat API",
+      title: "Shyam Jagat API",
       version: "1.0.0",
       description:
-        "REST API for the Shree Shyam Jagat platform — authentication, temples, artists, donations.",
+        "REST API for the Shyam Jagat platform — authentication, temples, artists, donations.",
       contact: { name: "Shyam Jagat", email: "info@shyamjagat.org" },
     },
     servers: [

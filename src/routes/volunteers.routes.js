@@ -113,7 +113,8 @@ adminVolunteersRouter.get(
       where.push(`(u.full_name ILIKE ${like} OR u.email ILIKE ${like} OR u.mobile ILIKE ${like} OR v.city ILIKE ${like})`);
     }
     const rows = await sql(`${SELECT} WHERE ${where.join(" AND ")} ORDER BY v.created_at DESC LIMIT 500`, params);
-    const counts = await sql(`SELECT status::text AS status, COUNT(*)::int AS n FROM volunteers GROUP BY status`);
+    const counts = await sql(`SELECT v.status::text AS status, COUNT(*)::int AS n FROM volunteers v
+         JOIN users u ON u.id = v.user_id AND u.deleted_at IS NULL GROUP BY v.status`);
     sendSuccess(res, {
       data: {
         items: rows.map(toAdminItem),

@@ -42,6 +42,8 @@ export const signupSchema = z
         message: "Please accept the Terms of Service to continue.",
       }),
     }),
+    // A friend's referral code, if the person has one (checked when the signup starts).
+    referralCode: z.string().trim().max(20).optional(),
     // "Become a Member" checkbox on the plain sign-up path.
     becomeMember: z.boolean().optional().default(false),
     // Set when the person is registering as an artist, temple, etc. The

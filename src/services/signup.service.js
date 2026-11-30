@@ -5,6 +5,7 @@ import { sql } from "../config/database.js";
 import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
 import { UserModel } from "../models/user.model.js";
+import { ReferralModel, isMissingSchema, normaliseCode } from "../models/referral.model.js";
 import { RegistrationPaymentModel } from "../models/registrationPayment.model.js";
 import { NotificationModel } from "../models/notification.model.js";
 import { PAYMENT_APP, PAYMENT_PURPOSE, allowedPayment, feeState, getRegistrationFee } from "../config/plans.js";
@@ -116,6 +117,38 @@ const summary = (pending, fee) => ({
   fee,
 });
 
+/**
+ * Checks a typed referral code and gives it back tidied, or null when none was typed. A code that is wrong is refused here, on
+ * the form, so the person can correct it before going further. One's own code (same email or mobile) cannot be used.
+ */
+async function checkReferralCode(value, { email, mobile }) {
+  if (!String(value ?? "").trim()) return null;
+  const refuse = (message) => {
+    throw ApiError.badRequest("Please check the referral code.", [{ field: "referralCode", message }]);
+  };
+  const code = normaliseCode(value);
+  if (!code) refuse("This referral code was not found.");
+  let owner;
+  try {
+    owner = await ReferralModel.findOwner(code);
+  } catch (error) {
+    if (isMissingSchema(error)) return null; // referrals are not set up yet: the registration carries on without one
+    throw error;
+  }
+  if (!owner) refuse("This referral code was not found. Check it, or leave the box empty.");
+  if (owner.email.toLowerCase() === email.toLowerCase() || owner.mobile === mobile) refuse("You cannot use your own referral code.");
+  return code;
+}
+
+/** Keeps the referral code with the pending signup (null removes one typed earlier). */
+async function keepReferralCode(pendingId, code) {
+  try {
+    await sql(`UPDATE pending_signups SET referral_code = $2 WHERE id = $1`, [pendingId, code]);
+  } catch (error) {
+    if (!isMissingSchema(error)) throw error;
+  }
+}
+
 /** True when a code was sent and can still be used, so there is no need to send another. */
 async function hasActiveCode(pendingId) {
   const [row] = await sql(`SELECT 1 FROM otp_codes WHERE pending_signup_id = $1 AND expires_at > NOW() AND attempts < $2 LIMIT 1`, [
@@ -170,12 +203,13 @@ export const SignupService = {
    * never for an account that exists, never when a usable code is already out, never when the email is
    * already verified. Run again by someone who came back, it continues the same pending signup.
    */
-  async start({ fullName, email, mobile, password, becomeMember = false, category, profile }, channel = "email") {
+  async start({ fullName, email, mobile, password, becomeMember = false, category, profile, referralCode }, channel = "email") {
     const [byEmail, byMobile] = await Promise.all([UserModel.findByEmail(email), UserModel.findByMobile(mobile)]);
     const conflicts = [];
     if (byEmail) conflicts.push({ field: "email", message: "An account with this email already exists. Please sign in." });
     if (byMobile) conflicts.push({ field: "mobile", message: "An account with this mobile number already exists. Please sign in." });
     if (conflicts.length > 0) throw ApiError.conflict("This account already exists.", conflicts);
+    const referral = await checkReferralCode(referralCode, { email, mobile });
 
     const [existing] = await sql(
       `SELECT * FROM pending_signups WHERE lower(email) = lower($1) AND completed_user_id IS NULL ORDER BY created_at DESC LIMIT 1`,
@@ -222,6 +256,9 @@ export const SignupService = {
         [fullName, email, mobile, passwordHash, becomeMember, category ?? null, profile ? JSON.stringify(profile) : null],
       );
     }
+
+    // Not sent at all (undefined) leaves an earlier code in place; an emptied box removes it.
+    if (referralCode !== undefined) await keepReferralCode(pending.id, referral);
 
     let sentBy = { email: false, sms: false };
     if (!pending.email_verified_at && !(await hasActiveCode(pending.id))) {
@@ -275,7 +312,7 @@ export const SignupService = {
    * password and no emailed code: it starts at the details step. They can set a password later from "Forgot
    * password". The account itself is still only created after the minimum fee is paid.
    */
-  async startWithGoogle({ profile, mobile }) {
+  async startWithGoogle({ profile, mobile, referralCode }) {
     const email = profile.email;
     const [byEmail, byMobile] = await Promise.all([UserModel.findByEmail(email), UserModel.findByMobile(mobile)]);
     const conflicts = [];
@@ -292,6 +329,8 @@ export const SignupService = {
         { field: "mobile", message: "This mobile number is being used for another registration." },
       ]);
     }
+
+    const referral = await checkReferralCode(referralCode, { email, mobile });
 
     const [existing] = await sql(
       `SELECT id FROM pending_signups WHERE lower(email) = lower($1) AND completed_user_id IS NULL ORDER BY created_at DESC LIMIT 1`,
@@ -316,6 +355,7 @@ export const SignupService = {
         [fullName, email, mobile, unusablePassword, profile.sub],
       );
     }
+    if (referralCode !== undefined) await keepReferralCode(pending.id, referral);
     return { ...(await this.describe(pending)), sentBy: { email: false, sms: false } };
   },
 
@@ -510,6 +550,13 @@ export const SignupService = {
     if (pending.google_sub) {
       await sql(`UPDATE users SET google_sub = $2 WHERE id = $1 AND google_sub IS NULL`, [result.user.id, pending.google_sub]).catch((error) =>
         console.error("[google] could not link the new account:", error.message),
+      );
+    }
+
+    // Whoever invited them earns their points now that the account really exists. A failure here must not undo the account.
+    if (pending.referral_code) {
+      await ReferralModel.redeem(pending.referral_code, result.user.id).catch((error) =>
+        console.error(`[referral] could not credit code ${pending.referral_code} for account ${result.user.id}:`, error.message),
       );
     }
 

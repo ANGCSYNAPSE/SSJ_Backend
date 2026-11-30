@@ -31,6 +31,7 @@ const updateAccountSchema = z
     avatarUrl: z.string().trim().url().max(500).nullable().optional(),
     bio: z.string().trim().max(300).nullable().optional(),
     socialLinks: socialLinksSchema.optional(),
+    address: z.string().trim().max(250).nullable().optional(),
   })
   .strict();
 
@@ -77,8 +78,12 @@ meRouter.get(
   asyncHandler(async (req, res) => {
     const found = await UserModel.findById(req.user.id);
     if (!found) throw ApiError.notFound("Account not found.");
-    const [extra] = await sql(`SELECT bio, social_links FROM users WHERE id = $1`, [found.id]);
-    const user = { ...found, bio: extra?.bio ?? null, socialLinks: extra?.social_links ?? {} };
+    const [extra] = await sql(
+      `SELECT bio, social_links, to_jsonb(users) ? 'address' AS has_address, to_jsonb(users) ->> 'address' AS address FROM users WHERE id = $1`,
+      [found.id],
+    );
+    // `address` is left out entirely while the database does not have it, so the form does not offer to save it.
+    const user = { ...found, bio: extra?.bio ?? null, socialLinks: extra?.social_links ?? {}, ...(extra?.has_address && { address: extra.address ?? null }) };
 
     const summaries = await listProfilesForUser(user.id);
     const profiles = await Promise.all(
@@ -171,10 +176,15 @@ meRouter.patch(
   requireAuth,
   validate(updateAccountSchema),
   asyncHandler(async (req, res) => {
-    const { bio, socialLinks, ...rest } = req.validated;
+    const { bio, socialLinks, address, ...rest } = req.validated;
     const updated = Object.keys(rest).length ? await UserModel.update(req.user.id, rest) : await UserModel.findById(req.user.id);
     if (bio !== undefined) await sql(`UPDATE users SET bio = $2 WHERE id = $1`, [req.user.id, bio || null]);
     if (socialLinks !== undefined) await sql(`UPDATE users SET social_links = $2::jsonb WHERE id = $1`, [req.user.id, JSON.stringify(cleanLinks(socialLinks))]);
+    if (address !== undefined) {
+      await sql(`UPDATE users SET address = $2 WHERE id = $1`, [req.user.id, address || null]).catch((error) => {
+        if (error?.code !== "42703") throw error;
+      });
+    }
     sendSuccess(res, { message: "Account updated.", data: updated });
   }),
 );

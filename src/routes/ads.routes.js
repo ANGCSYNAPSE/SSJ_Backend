@@ -9,13 +9,15 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { sql } from "../config/database.js";
 
 const ROTATION_KEY = "ad_rotation";
-export const DEFAULT_ROTATION = { seconds: 6, transition: "tiles", pauseOnHover: true };
+export const DEFAULT_ROTATION = { seconds: 2.5, transition: "tiles", pauseOnHover: true, fill: true };
 
 /** The site-wide rotation rules; the defaults until an admin changes them. */
 async function getRotation() {
   try {
     const [row] = await sql(`SELECT value FROM app_settings WHERE key = $1`, [ROTATION_KEY]);
-    const parsed = adRotationSchema.safeParse(row?.value);
+    // A longer time saved earlier is brought within today's 2 to 3 seconds; the other choices stay as saved.
+    const saved = row?.value && { ...row.value, seconds: Math.min(3, Math.max(2, Number(row.value.seconds) || DEFAULT_ROTATION.seconds)) };
+    const parsed = adRotationSchema.safeParse(saved);
     if (parsed.success) return parsed.data;
   } catch {
     // The settings table is not there yet: the defaults keep the site working.

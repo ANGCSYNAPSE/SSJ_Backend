@@ -25,6 +25,7 @@ const startSchema = z.object({
     .trim()
     .regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit Indian mobile number."),
   acceptTerms: z.literal(true, { errorMap: () => ({ message: "Please accept the Terms of Service to continue." }) }),
+  referralCode: z.string().trim().max(20).optional(),
 });
 
 const sessionContext = (req) => ({ ip: req.ip, userAgent: req.headers["user-agent"] });
@@ -103,7 +104,7 @@ googleRouter.post(
     const profile = await verifyGoogleCredential(req.validated.credential);
     sendSuccess(res, {
       message: "Your email is verified with Google. Let's continue.",
-      data: await SignupService.startWithGoogle({ profile, mobile: req.validated.mobile }),
+      data: await SignupService.startWithGoogle({ profile, mobile: req.validated.mobile, referralCode: req.validated.referralCode }),
     });
   }),
 );

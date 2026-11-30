@@ -81,9 +81,11 @@ export const updateAdSchema = z.object(
 
 /** How the ad slots on the site rotate their ads. One set of rules for the whole site, edited in the admin. */
 export const adRotationSchema = z.object({
-  /** Seconds each ad stays before the next one shows (3 seconds to 10 minutes). */
-  seconds: z.number().int().min(3).max(600),
+  /** Seconds each ad stays before the next one shows: the site scrolls them quickly, every 2 to 3 seconds. */
+  seconds: z.number().min(2).max(3),
   /** tiles = the current ad in the middle with the next and previous peeking in behind it; fade = one ad at a time. */
   transition: z.enum(["tiles", "fade"]),
   pauseOnHover: z.boolean(),
+  /** Top up a page that has few ads of its own with ads booked on other pages, so its rows can move. */
+  fill: z.boolean().default(true),
 });

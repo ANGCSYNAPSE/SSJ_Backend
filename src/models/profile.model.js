@@ -1,11 +1,10 @@
 import { sql } from "../config/database.js";
-import { createSqlRepository } from "../db/sqlRepository.js";
+import { createSqlRepository, rowToEntity } from "../db/sqlRepository.js";
 import { REQUIRED_FIELDS } from "../validators/profiles.validator.js";
 
 /**
  * One entry per signup category. Each category lives in its own table
  * (see migration 024); `jsonColumns` are the list-valued fields stored as JSONB.
- * `omitFromPublic` strips private fields from the public directory listing.
  */
 const CATEGORY_CONFIG = {
   artist: { table: "artists", jsonColumns: ["availableEvents", "regions", "workFiles", "missingFields"], person: true },
@@ -15,9 +14,6 @@ const CATEGORY_CONFIG = {
   dharamshala: { table: "dharamshalas", jsonColumns: ["amenities", "propertyPhotos", "missingFields"], person: false },
   mandal: { table: "mandals", jsonColumns: ["sevaTypes", "missingFields"], person: false },
 };
-
-const PRIVATE_FIELDS = ["userId", "adminNote", "missingFields"];
-const PERSONAL_FIELDS = ["dateOfBirth", "consentContact"];
 
 const repositories = Object.fromEntries(
   Object.entries(CATEGORY_CONFIG).map(([category, { table, jsonColumns }]) => [
@@ -64,6 +60,16 @@ export async function listProfilesForUser(userId) {
   }));
 }
 
+/**
+ * `all_registrations` without the profiles of deleted accounts. Deleting a user keeps their rows (see UserModel.softDelete),
+ * so anything an admin sees or counts must read from this, or a deleted person's registration stays "pending" for ever.
+ */
+export const LIVE_REGISTRATIONS = `(SELECT r.* FROM all_registrations r
+    JOIN users o ON o.id = r.user_id AND o.deleted_at IS NULL) AS live_registrations`;
+
+/** What the team has to act on: submitted with every required detail, and not yet decided. */
+export const AWAITING_REVIEW = "status = 'pending' AND is_complete";
+
 /** Admin roll-up across all categories, optionally filtered. */
 export async function listAllRegistrations({ type, status, complete } = {}) {
   const conditions = [];
@@ -80,7 +86,7 @@ export async function listAllRegistrations({ type, status, complete } = {}) {
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   const rows = await sql(
     `SELECT id, user_id, type, status, display_name, full_name, email, phone, created_at, is_complete, missing_fields
-     FROM all_registrations ${where} ORDER BY created_at DESC`,
+     FROM ${LIVE_REGISTRATIONS} ${where} ORDER BY created_at DESC`,
     params,
   );
   return rows.map((row) => ({
@@ -109,20 +115,46 @@ export async function findProfileWithAccount(category, id) {
   };
 }
 
-/** Approved profiles of one category, with private fields removed — safe for the public site. */
+/**
+ * What each category shows to the public. This is a list of what MAY be shown, so a new column (an ID proof, a certificate, a
+ * private phone number) stays private until someone decides otherwise here.
+ */
+const PERFORMER_PUBLIC = [
+  "city", "state", "profilePhoto", "primarySpecialty", "secondarySpecialty", "experience", "guruName", "bio", "portfolioLink",
+  "availableEvents", "regions", "honorarium", "travelWillingness", "workFiles",
+];
+
+const PUBLIC_FIELDS = {
+  artist: PERFORMER_PUBLIC,
+  dancer: PERFORMER_PUBLIC,
+  musician: PERFORMER_PUBLIC,
+  temple: [
+    "templeName", "deity", "templeType", "yearEstablished", "trustName", "address", "city", "state", "pinCode", "mapsLink",
+    "openingTime", "closingTime", "aartiTimings", "services", "description", "primaryPhoto", "gallery",
+  ],
+  dharamshala: [
+    "name", "trustName", "distanceFromTemple", "address", "state", "totalRooms", "dormitoryBeds", "pricingMode",
+    "suggestedPrice", "amenities", "coverPhoto", "propertyPhotos",
+  ],
+  mandal: [
+    "mandalName", "mandalType", "foundingYear", "state", "city", "address", "officialPhone", "presidentName", "memberCountBand",
+    "sevaTypes", "recurringEvents", "logo",
+  ],
+};
+
+/** Approved profiles of one category, holding only what may be public — safe for the website. */
 export async function listPublicProfiles(category) {
   const { table, person } = CATEGORY_CONFIG[category];
   const rows = await sql(
-    `SELECT t.*, u.full_name AS owner_name
-     FROM "${table}" t JOIN users u ON u.id = t.user_id
+    `SELECT t.*, u.full_name AS owner_name, u.avatar_url AS owner_photo, u.social_links AS owner_links
+     FROM "${table}" t JOIN users u ON u.id = t.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE
      WHERE t.status = 'approved' ORDER BY t.created_at DESC`,
   );
-  const omit = person ? [...PRIVATE_FIELDS, ...PERSONAL_FIELDS] : PRIVATE_FIELDS;
+  const allowed = ["id", "status", "createdAt", "ownerName", ...PUBLIC_FIELDS[category]];
+  // A performer is the person: their own photo and links belong on their page. A temple or a mandal is not its account holder.
+  if (person) allowed.push("ownerPhoto", "ownerLinks");
   return rows.map((row) => {
-    const entity = Object.fromEntries(
-      Object.entries(row).map(([key, value]) => [key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase()), value]),
-    );
-    for (const field of omit) delete entity[field];
-    return entity;
+    const entity = rowToEntity(row);
+    return Object.fromEntries(allowed.filter((key) => key in entity).map((key) => [key, entity[key]]));
   });
 }

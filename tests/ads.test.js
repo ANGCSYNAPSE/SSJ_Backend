@@ -110,28 +110,34 @@ describe("how the ads rotate", () => {
     await sql(`DELETE FROM app_settings WHERE key = 'ad_rotation'`);
     const res = await api("/ads/rotation");
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body.data, { seconds: 6, transition: "tiles", pauseOnHover: true });
+    assert.deepEqual(res.body.data, { seconds: 2.5, transition: "tiles", pauseOnHover: true, fill: true });
+  });
+
+  it("brings a longer time saved earlier within 2 to 3 seconds", async () => {
+    await sql(`INSERT INTO app_settings (key, value) VALUES ('ad_rotation', '{"seconds":6,"transition":"fade","pauseOnHover":false}'::jsonb)
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+    const res = await api("/ads/rotation");
+    assert.deepEqual(res.body.data, { seconds: 3, transition: "fade", pauseOnHover: false, fill: true });
   });
 
   it("the admin changes them and the site sees the change", async () => {
-    const saved = await api("/admin/ads/rotation", { method: "PUT", token: admin, body: { seconds: 12, transition: "fade", pauseOnHover: false } });
+    const saved = await api("/admin/ads/rotation", { method: "PUT", token: admin, body: { seconds: 3, transition: "fade", pauseOnHover: false } });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const seen = await api("/ads/rotation");
-    assert.deepEqual(seen.body.data, { seconds: 12, transition: "fade", pauseOnHover: false });
+    assert.deepEqual(seen.body.data, { seconds: 3, transition: "fade", pauseOnHover: false, fill: true });
   });
 
   it("refuses a time that is too short or too long, or an unknown effect", async () => {
     const put = (body) => api("/admin/ads/rotation", { method: "PUT", token: admin, body });
-    const ok = { seconds: 8, transition: "tiles", pauseOnHover: true };
-    assert.equal((await put({ ...ok, seconds: 2 })).status, 400);
-    assert.equal((await put({ ...ok, seconds: 601 })).status, 400);
-    assert.equal((await put({ ...ok, seconds: 600 })).status, 200);
-    assert.equal((await put({ ...ok, seconds: 4.5 })).status, 400);
+    const ok = { seconds: 2, transition: "tiles", pauseOnHover: true };
+    assert.equal((await put({ ...ok, seconds: 1.5 })).status, 400);
+    assert.equal((await put({ ...ok, seconds: 4 })).status, 400);
+    assert.equal((await put({ ...ok, seconds: 2.5 })).status, 200);
     assert.equal((await put({ ...ok, transition: "slide" })).status, 400);
   });
 
   it("only an admin can change them", async () => {
-    const body = { seconds: 9, transition: "tiles", pauseOnHover: true };
+    const body = { seconds: 3, transition: "tiles", pauseOnHover: true };
     assert.equal((await api("/admin/ads/rotation", { method: "PUT", body })).status, 401);
     const member = (await login(await createUser("ads-member"))).body.data.accessToken;
     assert.equal((await api("/admin/ads/rotation", { method: "PUT", token: member, body })).status, 403);

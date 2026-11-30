@@ -2,7 +2,7 @@
   "name": "ssj-api",
   "version": "0.1.0",
   "private": true,
-  "description": "Shree Shyam Jagat REST API — Node.js, Express, Neon Postgres",
+  "description": "Shyam Jagat REST API — Node.js, Express, Neon Postgres",
   "type": "module",
   "main": "src/server.js",
   "scripts": {

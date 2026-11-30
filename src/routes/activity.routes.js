@@ -2,6 +2,7 @@ import { Router } from "express";
 import { sql } from "../config/database.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
+import { AWAITING_REVIEW, LIVE_REGISTRATIONS } from "../models/profile.model.js";
 
 /** What happened on the website lately, for the admin's bell. Mounted at /api/v1/admin/activity (admin only). */
 export const adminActivityRouter = Router();
@@ -21,7 +22,7 @@ adminActivityRouter.get(
   "/",
   asyncHandler(async (_req, res) => {
     const [attention] = await sql(
-      `SELECT (SELECT COUNT(*)::int FROM all_registrations WHERE status = 'pending' AND is_complete) AS registrations,
+      `SELECT (SELECT COUNT(*)::int FROM ${LIVE_REGISTRATIONS} WHERE ${AWAITING_REVIEW}) AS registrations,
               (SELECT COUNT(*)::int FROM users WHERE deleted_at IS NULL AND role <> 'admin' AND is_verified = FALSE AND is_blocked = FALSE) AS unverified,
               (SELECT COUNT(*)::int FROM contact_submissions WHERE is_handled = FALSE) AS messages`,
     );
@@ -32,8 +33,8 @@ adminActivityRouter.get(
          (SELECT 'signup' AS kind, u.id::text AS id, u.full_name AS who, NULL::text AS detail, NULL::numeric AS amount, u.created_at AS at
             FROM users u WHERE u.deleted_at IS NULL AND u.role <> 'admin' ORDER BY u.created_at DESC LIMIT 10)
          UNION ALL
-         (SELECT 'registration', r.id::text, r.display_name, r.type::text, NULL::numeric, r.created_at
-            FROM all_registrations r WHERE r.status = 'pending' AND r.is_complete ORDER BY r.created_at DESC LIMIT 10)
+         (SELECT 'registration', id::text, display_name, type::text, NULL::numeric, created_at
+            FROM ${LIVE_REGISTRATIONS} WHERE ${AWAITING_REVIEW} ORDER BY created_at DESC LIMIT 10)
          UNION ALL
          (SELECT 'payment', p.id::text, u.full_name, NULL::text, p.amount_in_rupees, p.paid_at
             FROM registration_payments p JOIN users u ON u.id = p.user_id

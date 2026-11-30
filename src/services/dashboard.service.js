@@ -1,4 +1,5 @@
 import { sql } from "../config/database.js";
+import { AWAITING_REVIEW, LIVE_REGISTRATIONS } from "../models/profile.model.js";
 
 const WEEK = "created_at >= NOW() - INTERVAL '7 days'";
 const MONTH = "created_at >= date_trunc('month', NOW())";
@@ -34,16 +35,16 @@ export async function getDashboardStats() {
     one(
       `SELECT COUNT(*)::int AS total,
               COUNT(*) FILTER (WHERE ${WEEK})::int AS new_this_week
-       FROM all_registrations WHERE type = 'temple' AND status = 'approved'`,
+       FROM ${LIVE_REGISTRATIONS} WHERE type = 'temple' AND status = 'approved'`,
     ),
     one(
       `SELECT COUNT(*)::int AS total,
-              (SELECT COUNT(*)::int FROM all_registrations WHERE type IN ('artist','dancer','musician') AND status = 'pending') AS pending_approval
-       FROM all_registrations WHERE type IN ('artist','dancer','musician') AND status = 'approved'`,
+              (SELECT COUNT(*)::int FROM ${LIVE_REGISTRATIONS} WHERE type IN ('artist','dancer','musician') AND ${AWAITING_REVIEW}) AS pending_approval
+       FROM ${LIVE_REGISTRATIONS} WHERE type IN ('artist','dancer','musician') AND status = 'approved'`,
     ),
     one(
       `SELECT COUNT(*)::int AS total
-       FROM all_registrations WHERE type = 'dharamshala' AND status = 'approved'`,
+       FROM ${LIVE_REGISTRATIONS} WHERE type = 'dharamshala' AND status = 'approved'`,
     ),
     one(
       `SELECT COALESCE(SUM(amount_in_rupees), 0)::numeric AS total,
@@ -63,7 +64,7 @@ export async function getDashboardStats() {
     ),
     one(`SELECT COUNT(*)::int AS total FROM blog_posts WHERE is_published = TRUE`),
     one(`SELECT COUNT(*)::int AS total FROM users WHERE deleted_at IS NULL`),
-    one(`SELECT COUNT(*)::int AS total FROM all_registrations WHERE status = 'pending'`),
+    one(`SELECT COUNT(*)::int AS total FROM ${LIVE_REGISTRATIONS} WHERE ${AWAITING_REVIEW}`),
     one(
       `SELECT COUNT(*)::int AS total,
               COUNT(*) FILTER (WHERE ${MONTH})::int AS new_this_month
@@ -139,7 +140,7 @@ export async function getActivityFeed(limit = 10) {
   const rows = await sql(
     `SELECT * FROM (
        (SELECT 'temple_listed' AS kind, display_name AS actor, created_at
-          FROM all_registrations WHERE type = 'temple' AND status = 'approved'
+          FROM ${LIVE_REGISTRATIONS} WHERE type = 'temple' AND status = 'approved'
           ORDER BY created_at DESC LIMIT 5)
        UNION ALL
        (SELECT 'donation_received' AS kind, CASE WHEN anonymous THEN 'Anonymous' ELSE donor_name END AS actor, created_at
@@ -151,7 +152,7 @@ export async function getActivityFeed(limit = 10) {
           ORDER BY created_at DESC LIMIT 5)
        UNION ALL
        (SELECT 'artist_approval_requested' AS kind, display_name AS actor, created_at
-          FROM all_registrations WHERE type IN ('artist','dancer','musician') AND status = 'pending'
+          FROM ${LIVE_REGISTRATIONS} WHERE type IN ('artist','dancer','musician') AND ${AWAITING_REVIEW}
           ORDER BY created_at DESC LIMIT 5)
      ) feed
      ORDER BY created_at DESC
