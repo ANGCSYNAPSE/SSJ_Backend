@@ -20,6 +20,7 @@ import { feeStatusFor } from "./payments.routes.js";
 import { VolunteerModel, toVolunteer } from "../models/volunteer.model.js";
 import { REQUIRED_FIELDS } from "../validators/profiles.validator.js";
 import { cleanLinks, socialLinksSchema } from "../validators/socialLinks.js";
+import { donationsOfUser, sevaReceiptNo } from "../services/seva.service.js";
 
 /** The signed-in user's own account page. Mounted at /api/v1/me. */
 export const meRouter = Router();
@@ -113,29 +114,15 @@ meRouter.get(
 
     const registrationFee = await feeStatusFor(user.id);
     const volunteer = toVolunteer(await VolunteerModel.findByUser(user.id));
-    const [unread, donations] = await Promise.all([
-      NotificationModel.listUnread(user.id, 5),
-      sql(
-        `SELECT id, amount_in_rupees, cause, created_at FROM donations
-         WHERE status = 'paid' AND lower(email) = lower($1) ORDER BY created_at DESC LIMIT 5`,
-        [user.email],
-      ),
-    ]);
-    const [totals] = await sql(
-      `SELECT COUNT(*)::int AS count, COALESCE(SUM(amount_in_rupees), 0)::float AS total FROM donations
-       WHERE status = 'paid' AND lower(email) = lower($1)`,
-      [user.email],
-    );
+    const [unread, sevas] = await Promise.all([NotificationModel.listUnread(user.id, 5), donationsOfUser(user)]);
+    const total = sevas.reduce((sum, d) => sum + Number(d.amountInRupees), 0);
 
     // What the person gave in each of the last six months (zero where nothing), for the chart on their profile.
-    const monthRows = await sql(
-      `SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS month, COALESCE(SUM(amount_in_rupees), 0)::float AS total
-         FROM donations
-        WHERE status = 'paid' AND lower(email) = lower($1) AND created_at >= date_trunc('month', NOW()) - INTERVAL '5 months'
-        GROUP BY 1`,
-      [user.email],
-    );
-    const byMonth = new Map(monthRows.map((r) => [r.month, r.total]));
+    const byMonth = new Map();
+    for (const d of sevas) {
+      const month = new Date(d.createdAt).toISOString().slice(0, 7);
+      byMonth.set(month, (byMonth.get(month) ?? 0) + Number(d.amountInRupees));
+    }
     const monthly = Array.from({ length: 6 }, (_, i) => {
       const d = new Date();
       d.setUTCDate(1);
@@ -156,18 +143,76 @@ meRouter.get(
         registrationFee,
         notifications: { unread: unread.length, recent: unread },
         donations: {
-          count: totals?.count ?? 0,
-          total: totals?.total ?? 0,
+          count: sevas.length,
+          total,
           monthly,
-          recent: donations.map((d) => ({
+          recent: sevas.slice(0, 5).map((d) => ({
             id: d.id,
-            amount: Number(d.amount_in_rupees),
+            amount: Number(d.amountInRupees),
             cause: d.cause,
-            createdAt: d.created_at,
+            createdAt: d.createdAt,
           })),
         },
       },
     });
+  }),
+);
+
+/*
+ * Every payment of the signed-in person in one list: registration fee payments and sevas, newest first, each with what
+ * a receipt needs.
+ */
+meRouter.get(
+  "/transactions",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const user = await UserModel.findById(req.user.id);
+    if (!user) throw ApiError.notFound("Account not found.");
+    const [fees, sevas] = await Promise.all([
+      sql(`SELECT * FROM registration_payments WHERE user_id = $1 AND status IN ('paid', 'failed') ORDER BY created_at DESC`, [user.id]),
+      donationsOfUser(user, ["paid", "failed"]),
+    ]);
+
+    const items = [
+      ...fees.map((p) => {
+        const amount = Number(p.amount_in_rupees);
+        const refunded = Number(p.refunded_amount ?? 0);
+        const status = p.status !== "paid" ? "failed" : refunded <= 0 ? "paid" : refunded >= amount ? "refunded" : "part-refunded";
+        return {
+          id: p.id,
+          type: "fee",
+          title: "Registration fee",
+          sevaType: null,
+          dedicatedTo: null,
+          amount,
+          refunded,
+          status,
+          method: p.source === "manual" ? "team" : "online",
+          reference: p.source === "manual" ? (p.note ?? null) : (p.razorpay_payment_id ?? null),
+          receiptNo: p.status === "paid" ? p.receipt : null,
+          date: p.paid_at ?? p.created_at,
+        };
+      }),
+      ...sevas.map((d) => ({
+        id: d.id,
+        type: "seva",
+        title: d.cause,
+        sevaType: d.sevaType ?? null,
+        dedicatedTo: d.dedicatedTo ?? null,
+        amount: Number(d.amountInRupees),
+        refunded: 0,
+        status: d.status === "paid" ? "paid" : "failed",
+        method: d.source === "manual" ? (d.payMethod ?? "team") : "online",
+        reference: d.source === "manual" ? (d.reference ?? null) : (d.razorpayPaymentId ?? null),
+        receiptNo: d.status === "paid" ? sevaReceiptNo(d.id) : null,
+        date: d.paidAt ?? d.createdAt,
+      })),
+    ].sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const received = (type) => items.filter((i) => i.type === type && i.status !== "failed").reduce((sum, i) => sum + i.amount - i.refunded, 0);
+    const fee = received("fee");
+    const seva = received("seva");
+    sendSuccess(res, { data: { items, totals: { all: fee + seva, fee, seva, refunded: items.reduce((sum, i) => sum + i.refunded, 0) } } });
   }),
 );
 
@@ -231,6 +276,13 @@ async function requireCurrentPassword(userId, email, currentPassword) {
  *       400: { description: Wrong current password or invalid values }
  *       403: { description: Not allowed for this account type }
  *       409: { description: Email or mobile already in use }
+ * /api/v1/me/transactions:
+ *   get:
+ *     tags: [Me]
+ *     summary: All your payments (registration fee and sevas) with totals and receipt numbers
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "{ items[], totals }" }
  * /api/v1/me/password:
  *   post:
  *     tags: [Me]

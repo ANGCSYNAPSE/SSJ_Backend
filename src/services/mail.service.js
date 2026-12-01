@@ -61,8 +61,8 @@ export async function sendPaymentReceiptEmail({ to, fullName, receiptNo, paidAt,
   await deliver({ to, ...mail }, {});
 }
 
-export async function sendDonationReceiptEmail({ to, donorName, receiptNo, paidAt, amount, cause, paymentRef }) {
-  const mail = donationReceiptEmail({ donorName, receiptNo, paidAt, amount, cause, paymentRef, siteUrl: env.siteUrl, supportEmail: env.supportEmail });
+export async function sendDonationReceiptEmail({ to, donorName, receiptNo, paidAt, amount, cause, payment }) {
+  const mail = donationReceiptEmail({ donorName, receiptNo, paidAt, amount, cause, payment, siteUrl: env.siteUrl, supportEmail: env.supportEmail });
   await deliver({ to, ...mail }, {});
 }
 

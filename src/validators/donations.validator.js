@@ -47,3 +47,97 @@ export const verifyDonationSchema = z.object({
   razorpay_payment_id: z.string().min(1),
   razorpay_signature: z.string().min(1),
 });
+
+/* ───────── What the team can do with a seva (admin) ───────── */
+
+const sevaSlug = z.string().trim().regex(/^[a-z0-9-]{1,60}$/, "invalid seva");
+const amount = z.coerce.number().positive("Enter the amount received.").max(10_000_000, "That amount is too large.");
+/** A day that has already come (a seva is recorded after it is received). */
+const pastDay = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.")
+  .refine((v) => new Date(`${v}T00:00:00+05:30`).getTime() <= Date.now(), "The date cannot be in the future.");
+const method = z.enum(["cash", "upi", "bank", "cheque", "other"]);
+/** Optional text that an edit can also empty: left out = unchanged, blank = removed. */
+const editable = (max) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v || null));
+const optionalEmail = z
+  .union([z.string().trim().email("Enter a proper email address."), z.literal("")])
+  .nullable()
+  .optional()
+  .transform((v) => (v === undefined ? undefined : v || null));
+
+const sevaFields = {
+  userId: z.string().uuid().nullable().optional(),
+  donorName: z.string().trim().min(2, "Enter the devotee's name.").max(120),
+  email: optionalEmail,
+  phone: editable(30),
+  cause: z.string().trim().min(2, "Enter the seva's title.").max(255),
+  sevaType: sevaSlug.nullable().optional(),
+  message: editable(500),
+  dedicatedTo: editable(120),
+  city: editable(80),
+  anonymous: z.boolean(),
+  showOnSite: z.boolean(),
+  publicTitle: editable(120),
+  publicName: editable(120),
+  publicWish: editable(200),
+  adminNote: editable(500),
+};
+
+export const recordSevaSchema = z.object({
+  ...sevaFields,
+  anonymous: z.boolean().default(false),
+  showOnSite: z.boolean().default(true),
+  amount,
+  receivedOn: pastDay.optional(),
+  method: method.default("cash"),
+  reference: editable(120),
+  sendReceipt: z.boolean().default(false),
+});
+
+/** Every field is optional. The money details are for sevas the team recorded; the route refuses them for online ones. */
+export const editSevaSchema = z
+  .object({ ...sevaFields, amount, receivedOn: pastDay, method, reference: editable(120) })
+  .partial()
+  .strict();
+
+/* ───────── The "Give Seva" cards (admin) ───────── */
+
+export const sevaSlugSchema = sevaSlug;
+
+const words = (min, max, message) => z.string().trim().min(min, message).max(max, `Keep it within ${max} letters.`);
+
+/** One seva's changes. Everything is optional: what is left out stays as the website has it. */
+export const sevaCardSchema = z
+  .object({
+    // Printed on receipts, whose fonts have Latin letters only.
+    title: words(2, 60, "Write the seva's name.").regex(/^[\x20-\x7E\u00A0-\u00FF]+$/, "Use English letters: the name is printed on receipts."),
+    hindi: words(2, 60, "Write the Hindi name."),
+    about: words(10, 600, "Write a sentence about this seva."),
+    offerings: z
+      .array(
+        z
+          .object({
+            amount: z
+              .number({ invalid_type_error: "Enter an amount." })
+              .int("Use whole rupees.")
+              .min(11, "The smallest amount is ₹11.")
+              .max(1_000_000, "The largest amount is ₹10,00,000."),
+            label: words(2, 80, "Say what this amount goes towards."),
+          })
+          .strict(),
+      )
+      .min(1, "Keep at least one amount.")
+      .max(6, "Six amounts at most.")
+      .refine((list) => new Set(list.map((o) => o.amount)).size === list.length, "Each amount should appear once."),
+  })
+  .partial()
+  .strict();

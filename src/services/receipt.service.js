@@ -1,7 +1,9 @@
 import { sql } from "../config/database.js";
 import { getRegistrationFee } from "../config/plans.js";
+import { rowToEntity } from "../db/sqlRepository.js";
 import { RegistrationPaymentModel } from "../models/registrationPayment.model.js";
 import { sendDonationReceiptEmail, sendPaymentReceiptEmail } from "./mail.service.js";
+import { paymentWords, sevaReceiptNo } from "./seva.service.js";
 
 /**
  * Receipts and invoices by email. Each paid payment (and donation) is emailed exactly once: the row is claimed
@@ -54,18 +56,19 @@ export async function emailDonationReceipt(donationId) {
     const [claimed] = await sql(
       `UPDATE donations SET receipt_emailed_at = NOW()
         WHERE id = $1 AND status = 'paid' AND receipt_emailed_at IS NULL AND email IS NOT NULL AND email <> '' AND want_receipt = TRUE
-        RETURNING id, donor_name, email, amount_in_rupees, cause, razorpay_payment_id, updated_at`,
+        RETURNING *`,
       [donationId],
     );
     if (!claimed) return;
+    const donation = rowToEntity(claimed);
     await sendDonationReceiptEmail({
-      to: claimed.email,
-      donorName: claimed.donor_name,
-      receiptNo: `SJ-DON-${String(claimed.id).replace(/-/g, "").slice(0, 8).toUpperCase()}`,
-      paidAt: claimed.updated_at,
-      amount: Number(claimed.amount_in_rupees),
-      cause: claimed.cause,
-      paymentRef: claimed.razorpay_payment_id,
+      to: donation.email,
+      donorName: donation.donorName,
+      receiptNo: sevaReceiptNo(donation.id),
+      paidAt: donation.paidAt ?? donation.updatedAt,
+      amount: Number(donation.amountInRupees),
+      cause: donation.cause,
+      payment: paymentWords(donation),
     });
   } catch (error) {
     console.error("[mail] donation receipt not sent:", error.message);

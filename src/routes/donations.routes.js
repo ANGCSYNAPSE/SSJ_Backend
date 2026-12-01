@@ -1,4 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
+import { sql } from "../config/database.js";
+import { rowToEntity } from "../db/sqlRepository.js";
+import { attachUserIfPresent } from "../middleware/auth.js";
+import { NotificationModel } from "../models/notification.model.js";
+import { documentPdf } from "../services/document.service.js";
+import { missingColumn, publicSeva, sevaDocument } from "../services/seva.service.js";
 import { emailDonationReceipt } from "../services/receipt.service.js";
 import express from "express";
 import { env } from "../config/env.js";
@@ -7,7 +14,8 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { validate } from "../middleware/validate.js";
 import { DonationModel } from "../models/donation.model.js";
-import { createDonationOrderSchema, verifyDonationSchema } from "../validators/donations.validator.js";
+import { getSevaChanges, saveSevaChange } from "../models/sevaCatalogue.model.js";
+import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, sevaCardSchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
 import { createRazorpayOrder, verifyPaymentSignature, verifyWebhookSignature } from "../services/razorpay.service.js";
 
 /**
@@ -82,6 +90,55 @@ import { createRazorpayOrder, verifyPaymentSignature, verifyWebhookSignature } f
  *         schema: { type: string, enum: [created, paid, failed] }
  *     responses:
  *       200: { description: List of donations }
+ *   post:
+ *     tags: [Donations]
+ *     summary: Record a seva received outside the website, for a person (admin)
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       201: { description: Seva recorded }
+ *       400: { description: Validation failed }
+ * /api/v1/admin/donations/{id}:
+ *   patch:
+ *     tags: [Donations]
+ *     summary: Edit a seva's title, names, wish, account and website visibility (admin). Amount, date and payment details only for recorded sevas.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *     responses:
+ *       200: { description: Saved }
+ *   delete:
+ *     tags: [Donations]
+ *     summary: Remove a seva the team recorded (admin). Online payments cannot be deleted.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *     responses:
+ *       200: { description: Removed }
+ * /api/v1/admin/donations/{id}/document:
+ *   get:
+ *     tags: [Donations]
+ *     summary: The PDF receipt of a paid seva (admin)
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *     responses:
+ *       200: { description: The receipt }
+ * /api/v1/donations/catalogue:
+ *   get:
+ *     tags: [Donations]
+ *     summary: What has been changed on the "Give Seva" cards, by seva
+ *     responses:
+ *       200: { description: "{ [slug]: { title?, hindi?, about?, offerings? } }" }
+ * /api/v1/admin/donations/catalogue/{slug}:
+ *   put:
+ *     tags: [Donations]
+ *     summary: Change a seva card's name, words and suggested amounts (admin). An empty body restores the website's own.
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: slug, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: All changes }
+ *       400: { description: Validation failed }
  * /api/v1/admin/donations/{id}/receipt:
  *   get:
  *     tags: [Donations]
@@ -113,6 +170,7 @@ export const adminDonationsRouter = Router();
 
 donationsRouter.post(
   "/create-order",
+  attachUserIfPresent,
   validate(createDonationOrderSchema),
   asyncHandler(async (req, res) => {
     const { amount, cause, donorName, email, phone, anonymous, wantReceipt, sevaType, occasion, dedicatedTo, message, preferredDate, city, payMethod, instructions, gotra, attend, updates, witness, witnessTime, videoNumber } =
@@ -124,7 +182,7 @@ donationsRouter.post(
       notes: { cause, donor_name: donorName, anonymous: String(anonymous), ...(sevaType ? { seva: sevaType } : {}) },
     });
 
-    await DonationModel.create({
+    const created = await DonationModel.create({
       amountInRupees: amount,
       cause,
       donorName,
@@ -149,6 +207,13 @@ donationsRouter.post(
       razorpayOrderId: order.id,
       status: "created",
     });
+
+    // Someone signed in: the seva is theirs even if they typed another email. Never a reason to stop the payment.
+    if (req.user) {
+      await sql(`UPDATE donations SET user_id = $2 WHERE id = $1`, [created.id, req.user.id]).catch((error) => {
+        if (!missingColumn(error)) console.error("[donations] not linked to the account:", error.message);
+      });
+    }
 
     sendSuccess(res, {
       status: 201,
@@ -192,39 +257,180 @@ donationsRouter.post(
   }),
 );
 
-/**
- * What a donor wrote for a "Seva of Own Wish" (the dialog saves it as the first line of the message, after "Seva wish:"). It is
- * shown publicly only when the donor did not choose to keep the offering private.
- */
-const wishOf = (d) => {
-  if (d.sevaType !== "your-choice" || d.anonymous) return null;
-  const found = /^Seva wish:\s*(.+)/.exec(d.message ?? "");
-  return found ? found[1].trim().slice(0, 200) : null;
-};
+/* What the team has changed on the "Give Seva" cards; the website lays it over its own. */
+donationsRouter.get(
+  "/catalogue",
+  asyncHandler(async (_req, res) => {
+    sendSuccess(res, { data: await getSevaChanges() });
+  }),
+);
 
 donationsRouter.get(
   "/feed",
   asyncHandler(async (req, res) => {
     const only = typeof req.query.sevaType === "string" ? req.query.sevaType : null;
-    const paid = (await DonationModel.list("status = 'paid'")).filter((d) => !only || d.sevaType === only);
-    const feed = paid.slice(0, 20).map((d) => ({
-      name: d.anonymous ? "Anonymous" : d.donorName,
-      amount: d.amountInRupees,
-      cause: d.cause,
-      sevaType: d.sevaType ?? null,
-      wish: wishOf(d),
-      time: d.createdAt,
-    }));
-    sendSuccess(res, { data: feed });
+    const paid = (await DonationModel.list("status = 'paid'")).filter((d) => d.showOnSite !== false && (!only || d.sevaType === only));
+    sendSuccess(res, { data: paid.slice(0, 20).map(publicSeva) });
   }),
 );
+
+/** Each seva with the account it belongs to (linked, or matched by email). Newest first. */
+async function listSevas(status) {
+  const where = status ? "WHERE d.status::text = $1" : "";
+  const params = status ? [status] : [];
+  const query = (owner) =>
+    sql(
+      `SELECT d.*, a.id AS account_id, a.full_name AS account_name
+         FROM donations d
+         LEFT JOIN LATERAL (SELECT u.id, u.full_name FROM users u WHERE u.deleted_at IS NULL AND ${owner} LIMIT 1) a ON TRUE
+         ${where}
+        ORDER BY d.created_at DESC LIMIT 2000`,
+      params,
+    );
+  try {
+    return await query("(u.id = d.user_id OR (d.user_id IS NULL AND lower(u.email) = lower(d.email)))");
+  } catch (error) {
+    if (!missingColumn(error)) throw error;
+    return query("lower(u.email) = lower(d.email)");
+  }
+}
 
 adminDonationsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
-    const { status } = req.query;
-    const items = status ? await DonationModel.list("status = $1", [status]) : await DonationModel.list();
-    sendSuccess(res, { data: items });
+    const status = typeof req.query.status === "string" && ["created", "paid", "failed"].includes(req.query.status) ? req.query.status : null;
+    sendSuccess(res, { data: (await listSevas(status)).map(rowToEntity) });
+  }),
+);
+
+const NEEDS_UPDATE = "The database needs its update first: run `npm run migrate` on the backend.";
+
+/** Saving uses the columns of migration 056; before it has run, say so plainly. */
+const saving = (work) =>
+  work().catch((error) => {
+    if (missingColumn(error)) throw ApiError.serviceUnavailable(NEEDS_UPDATE);
+    throw error;
+  });
+
+const findSeva = async (id) => {
+  const donation = /^[0-9a-f-]{36}$/i.test(id) ? await DonationModel.findById(id) : null;
+  if (!donation) throw ApiError.notFound("Seva not found.");
+  return donation;
+};
+
+const findAccount = async (userId) => {
+  const [user] = await sql(`SELECT id, full_name, email, mobile FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId]);
+  if (!user) throw ApiError.badRequest("That account was not found.", [{ field: "userId", message: "That account was not found." }]);
+  return user;
+};
+
+/** Noon on the day given; today's entries take the present moment, so they come first in the lists. */
+const momentOf = (day) => {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  return !day || day === today ? new Date().toISOString() : new Date(`${day}T12:00:00+05:30`).toISOString();
+};
+
+const tellOwner = (donation) =>
+  NotificationModel.notify(donation.userId, {
+    category: "seva",
+    title: "Your seva is recorded 🙏",
+    message: `Your ${donation.cause} of ₹${Number(donation.amountInRupees).toLocaleString("en-IN")} has been recorded. The receipt is on your profile, under Payments & seva.`,
+    link: "/profile#payments",
+    dedupeKey: `seva-${donation.id}-${donation.userId}`,
+  });
+
+/* A seva's card: its name, words and suggested amounts. An empty body puts it back as the website has it. */
+adminDonationsRouter.put(
+  "/catalogue/:slug",
+  validate(sevaCardSchema),
+  asyncHandler(async (req, res) => {
+    const slug = sevaSlugSchema.safeParse(req.params.slug);
+    if (!slug.success) throw ApiError.notFound("Seva not found.");
+    const changes = await saveSevaChange(slug.data, req.validated, req.user.id);
+    sendSuccess(res, { message: "Seva card saved.", data: changes });
+  }),
+);
+
+/* A seva received outside the website (cash, UPI to the team, a cheque), recorded for someone. */
+adminDonationsRouter.post(
+  "/",
+  validate(recordSevaSchema),
+  asyncHandler(async (req, res) => {
+    const { amount, receivedOn, method, sendReceipt, userId, email, phone, ...fields } = req.validated;
+    const account = userId ? await findAccount(userId) : null;
+    const when = momentOf(receivedOn);
+
+    const donation = await saving(() =>
+      DonationModel.create({
+        ...fields,
+        amountInRupees: amount,
+        email: email ?? account?.email ?? null,
+        phone: phone ?? account?.mobile ?? null,
+        userId: account?.id ?? null,
+        wantReceipt: sendReceipt,
+        payMethod: method,
+        source: "manual",
+        recordedBy: req.user.id,
+        razorpayOrderId: `manual_${randomUUID()}`,
+        status: "paid",
+        paidAt: when,
+        createdAt: when,
+      }),
+    );
+    if (donation.userId) await tellOwner(donation);
+    if (sendReceipt) await emailDonationReceipt(donation.id);
+    sendSuccess(res, { status: 201, message: "Seva recorded.", data: donation });
+  }),
+);
+
+/* Correcting a seva: its title and the other words, who it belongs to, and whether the website shows it. */
+adminDonationsRouter.patch(
+  "/:id",
+  validate(editSevaSchema),
+  asyncHandler(async (req, res) => {
+    const donation = await findSeva(req.params.id);
+    const { amount, receivedOn, method, reference, ...patch } = req.validated;
+
+    const money = [amount, receivedOn, method, reference].some((v) => v !== undefined);
+    if (money && donation.source !== "manual") {
+      throw ApiError.badRequest("The amount, date and payment details of an online payment cannot be changed.");
+    }
+    if (patch.userId) await findAccount(patch.userId);
+
+    const updated = await saving(() =>
+      DonationModel.update(donation.id, {
+        ...patch,
+        amountInRupees: amount,
+        payMethod: method,
+        reference,
+        ...(receivedOn ? { paidAt: momentOf(receivedOn), createdAt: momentOf(receivedOn) } : {}),
+      }),
+    );
+    if (patch.userId && patch.userId !== donation.userId && updated.status === "paid") await tellOwner(updated);
+    sendSuccess(res, { message: "Seva saved.", data: updated });
+  }),
+);
+
+/* Only an entry the team made can be removed. An online payment stays in the books; it can be hidden from the website. */
+adminDonationsRouter.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const donation = await findSeva(req.params.id);
+    if (donation.source !== "manual") throw ApiError.badRequest("An online payment cannot be deleted. You can hide it from the website instead.");
+    await DonationModel.remove(donation.id);
+    sendSuccess(res, { message: "Seva removed." });
+  }),
+);
+
+adminDonationsRouter.get(
+  "/:id/document",
+  asyncHandler(async (req, res) => {
+    const document = sevaDocument(await findSeva(req.params.id));
+    const pdf = documentPdf(document);
+    res
+      .status(200)
+      .set({ "Content-Type": "application/pdf", "Content-Length": String(pdf.length), "Content-Disposition": `inline; filename="${document.fileName}.pdf"`, "Cache-Control": "private, no-store" })
+      .send(pdf);
   }),
 );
 

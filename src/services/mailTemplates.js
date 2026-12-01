@@ -204,7 +204,7 @@ Jai Shri Shyam`,
 }
 
 /** A thank-you with a receipt for a donation. */
-export function donationReceiptEmail({ donorName, receiptNo, paidAt, amount, cause, paymentRef, siteUrl, supportEmail }) {
+export function donationReceiptEmail({ donorName, receiptNo, paidAt, amount, cause, payment, siteUrl, supportEmail }) {
   return {
     subject: `Thank you for your donation of ${rupees(amount)} - receipt ${receiptNo}`,
     text: `Dear ${donorName},
@@ -215,7 +215,7 @@ DONATION RECEIPT
 Receipt no: ${receiptNo}
 Date: ${when(paidAt)}
 Cause: ${cause}
-Payment: Online via Razorpay${paymentRef ? ` (${paymentRef})` : ""}
+Payment: ${payment}
 Amount: ${rupees(amount)}
 
 This is a computer-generated receipt and needs no signature. Questions? Write to ${supportEmail}.
@@ -231,7 +231,7 @@ Jai Shri Shyam`,
           ${row("Receipt no", receiptNo, true)}
           ${row("Date", when(paidAt))}
           ${row("Cause", cause)}
-          ${row("Payment", paymentRef ? `Online via Razorpay (${paymentRef})` : "Online via Razorpay")}
+          ${row("Payment", payment)}
           <tr><td style="color:#3e1815;border-top:1px solid #ecd9b0;"><b>Amount donated</b></td><td align="right" style="border-top:1px solid #ecd9b0;font-size:18px;"><b>${rupees(amount)}</b></td></tr>
         </table>
         <p style="margin:18px 0 0;font-size:12px;line-height:1.6;color:#8a8580;text-align:center;">This is a computer-generated receipt and needs no signature.<br>Questions? Write to <a href="mailto:${esc(supportEmail)}" style="color:#e87722;">${esc(supportEmail)}</a>. <a href="${esc(siteUrl)}/refund-policy" style="color:#e87722;">Refund policy</a></p>`,

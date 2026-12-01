@@ -6,6 +6,9 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validateQuery } from "../middleware/validate.js";
 import { buildDocument, documentPdf } from "../services/document.service.js";
+import { sevaDocument } from "../services/seva.service.js";
+import { DonationModel } from "../models/donation.model.js";
+import { UserModel } from "../models/user.model.js";
 
 /** A member's own receipts and invoice. Mounted at /api/v1/payments/documents. */
 export const memberDocumentsRouter = Router();
@@ -22,7 +25,10 @@ const querySchema = z.object({
 async function send(req, res, ownerId) {
   const { kind, format, download } = req.validatedQuery;
   if (!z.string().uuid().safeParse(req.params.id).success) throw ApiError.notFound("Payment not found.");
-  const document = await buildDocument({ paymentId: req.params.id, kind, ownerId });
+  deliver(res, await buildDocument({ paymentId: req.params.id, kind, ownerId }), { format, download });
+}
+
+function deliver(res, document, { format, download }) {
   if (format === "json") return sendSuccess(res, { data: document.data });
 
   const pdf = documentPdf(document);
@@ -50,6 +56,16 @@ async function send(req, res, ownerId) {
  *     responses:
  *       200: { description: The document }
  *       404: { description: Not your payment }
+ * /api/v1/payments/documents/seva/{id}:
+ *   get:
+ *     tags: [Payments]
+ *     summary: Your receipt for one paid seva (donation), as a PDF
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+ *     responses:
+ *       200: { description: The receipt }
+ *       404: { description: Not your seva }
  * /api/v1/admin/payments/{id}/document:
  *   get:
  *     tags: [Payments]
@@ -60,6 +76,18 @@ async function send(req, res, ownerId) {
  *     responses:
  *       200: { description: The document }
  */
+memberDocumentsRouter.get(
+  "/seva/:id",
+  requireAuth,
+  validateQuery(querySchema),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.id).success) throw ApiError.notFound("Seva not found.");
+    const [donation, user] = await Promise.all([DonationModel.findById(req.params.id), UserModel.findById(req.user.id)]);
+    if (!user) throw ApiError.notFound("Seva not found.");
+    deliver(res, sevaDocument(donation, user), req.validatedQuery);
+  }),
+);
+
 memberDocumentsRouter.get(
   "/:id",
   requireAuth,
