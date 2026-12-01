@@ -7,6 +7,7 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { availabilityLimiter } from "../middleware/rateLimiter.js";
 import { ReferralModel, WELCOME_POINTS, isMissingSchema, normaliseCode } from "../models/referral.model.js";
+import { isVolunteerOnly } from "../services/access.service.js";
 
 /**
  * Refer and earn: each person shares their code (or link); when someone registers with it, the owner and the new person
@@ -62,6 +63,9 @@ referralMeRouter.get(
   "/",
   requireAuth,
   asyncHandler(async (req, res) => {
+    if (await isVolunteerOnly(req.user.id)) {
+      throw ApiError.forbidden("Refer & Earn opens when you become a member, give a seva or register with us.");
+    }
     const summary = await ReferralModel.summaryFor(req.user.id).catch(notReady);
     sendSuccess(res, { data: { ...summary, link: linkFor(summary.code) } });
   }),

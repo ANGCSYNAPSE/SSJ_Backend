@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { isVolunteerOnly } from "./access.service.js";
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { sql } from "../config/database.js";
 import { sendPasswordResetCodeEmail, sendSecurityNoticeEmail } from "./mail.service.js";
@@ -41,7 +42,9 @@ export const AuthService = {
     // Admins never pay a fee. A volunteer who has paid nothing is "free": not held back, not reminded (they may pay later to become a member).
     const registrationFee = user.role === "admin" ? "paid" : volunteer && paid <= 0 ? "free" : feeState(paid, fee);
     // While online payment is paused, the site does not hold anyone back, or remind them, for an unpaid fee.
-    return { ...user, profiles, volunteer: toVolunteer(volunteer) ?? undefined, registrationFee, paymentsPaused: env.paymentsPaused };
+    // "volunteer": free, and nothing else done yet; the site shows such an account less (no bell, a short profile).
+    const access = volunteer && (await isVolunteerOnly(user.id)) ? "volunteer" : "full";
+    return { ...user, profiles, volunteer: toVolunteer(volunteer) ?? undefined, registrationFee, paymentsPaused: env.paymentsPaused, access };
   },
 
   /**

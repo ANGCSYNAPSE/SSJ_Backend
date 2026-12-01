@@ -17,6 +17,7 @@ import { sendSignupOtpEmail, sendVolunteerWelcomeEmail, sendWelcomeEmail } from 
 import { emailSignupReceipts } from "./receipt.service.js";
 import { sendSms, signupOtpText, smsConfigured } from "./sms.service.js";
 import { confirmPayment, createRazorpayOrder, verifyPaymentSignature } from "./razorpay.service.js";
+import { uploadBufferToCloudinary } from "./cloudinary.service.js";
 
 /**
  * Signup is: details (step 1) -> email code -> the rest of the details (step 2) -> payment of at least
@@ -117,6 +118,9 @@ const summary = (pending, fee) => ({
   otpMinutes: OTP_MINUTES,
   resendAfterSeconds: RESEND_AFTER_SECONDS,
   fee,
+  /** The profile photo chosen so far; photoSupported is false until the database has its update (057). */
+  photoUrl: pending.avatar_url ?? null,
+  photoSupported: "avatar_url" in pending,
 });
 
 /**
@@ -211,6 +215,8 @@ export const SignupService = {
     if (byEmail) conflicts.push({ field: "email", message: "An account with this email already exists. Please sign in." });
     if (byMobile) conflicts.push({ field: "mobile", message: "An account with this mobile number already exists. Please sign in." });
     if (conflicts.length > 0) throw ApiError.conflict("This account already exists.", conflicts);
+    // A volunteer's account is free and has no Refer & Earn, so a code is neither checked nor kept.
+    if (category === "volunteer") referralCode = referralCode === undefined ? undefined : "";
     const referral = await checkReferralCode(referralCode, { email, mobile });
 
     const [existing] = await sql(
@@ -332,6 +338,7 @@ export const SignupService = {
       ]);
     }
 
+    if (category === "volunteer") referralCode = referralCode === undefined ? undefined : "";
     const referral = await checkReferralCode(referralCode, { email, mobile });
 
     const [existing] = await sql(
@@ -449,6 +456,26 @@ export const SignupService = {
     return summary(saved, await feeOf(pending));
   },
 
+  /**
+   * The profile photo, chosen during signup. Only after the email is verified, so the image host is not open to anyone.
+   * A new photo replaces the one before.
+   */
+  async setPhoto(pendingId, file) {
+    const pending = await loadPending(pendingId);
+    if (!pending.email_verified_at) throw ApiError.badRequest("Please verify your email first.");
+    if (!("avatar_url" in pending)) throw ApiError.serviceUnavailable("Photos cannot be added just yet. Please continue; you can add one from your profile.");
+    let uploaded;
+    try {
+      uploaded = await uploadBufferToCloudinary(file.buffer, { folder: "ssj/avatars", mimeType: file.mimetype });
+    } catch (error) {
+      console.error("[signup] photo upload failed:", error.message);
+      throw ApiError.badRequest("This picture could not be used. Please try another one.");
+    }
+    const [saved] = await sql(`UPDATE pending_signups SET avatar_url = $2 WHERE id = $1 RETURNING *`, [pending.id, uploaded.secure_url]);
+    await keepAlive(pending.id);
+    return summary(saved, await feeOf(saved));
+  },
+
   /** A Razorpay order for a signup that has verified its email and finished its details. */
   async createPaymentOrder(pendingId, amount) {
     const pending = await loadPending(pendingId);
@@ -562,9 +589,16 @@ export const SignupService = {
     }
 
     // Whoever invited them earns their points now that the account really exists. A failure here must not undo the account.
-    if (pending.referral_code) {
+    if (pending.referral_code && !free) {
       await ReferralModel.redeem(pending.referral_code, result.user.id).catch((error) =>
         console.error(`[referral] could not credit code ${pending.referral_code} for account ${result.user.id}:`, error.message),
+      );
+    }
+
+    // The photo chosen during signup becomes the account's photo.
+    if (pending.avatar_url) {
+      await sql(`UPDATE users SET avatar_url = $2 WHERE id = $1`, [result.user.id, pending.avatar_url]).catch((error) =>
+        console.error("[signup] could not set the photo:", error.message),
       );
     }
 

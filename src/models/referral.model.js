@@ -1,5 +1,6 @@
 import { sql } from "../config/database.js";
 import { NotificationModel } from "./notification.model.js";
+import { isVolunteerOnly } from "../services/access.service.js";
 
 /**
  * What one successful referral is worth: the person who owns the code earns REFERRAL_POINTS, and the new person who used it
@@ -31,7 +32,9 @@ const REFERRED_BY = `FROM referrals r JOIN users u ON u.id = r.referred_user_id 
 export const ReferralModel = {
   async findOwner(code) {
     const [row] = await sql(`SELECT id, full_name, email, mobile FROM users WHERE referral_code = $1 AND ${ACTIVE}`, [code]);
-    return row ? { id: row.id, fullName: row.full_name, email: row.email, mobile: row.mobile } : null;
+    // A volunteer-only account has no Refer & Earn, so its code does not work until the account opens fully.
+    if (!row || (await isVolunteerOnly(row.id))) return null;
+    return { id: row.id, fullName: row.full_name, email: row.email, mobile: row.mobile };
   },
 
   /**

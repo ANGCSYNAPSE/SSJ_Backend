@@ -21,6 +21,7 @@ import { VolunteerModel, toVolunteer } from "../models/volunteer.model.js";
 import { REQUIRED_FIELDS } from "../validators/profiles.validator.js";
 import { cleanLinks, socialLinksSchema } from "../validators/socialLinks.js";
 import { donationsOfUser, sevaReceiptNo } from "../services/seva.service.js";
+import { isVolunteerOnly } from "../services/access.service.js";
 
 /** The signed-in user's own account page. Mounted at /api/v1/me. */
 export const meRouter = Router();
@@ -114,7 +115,7 @@ meRouter.get(
 
     const registrationFee = await feeStatusFor(user.id);
     const volunteer = toVolunteer(await VolunteerModel.findByUser(user.id));
-    const [unread, sevas] = await Promise.all([NotificationModel.listUnread(user.id, 5), donationsOfUser(user)]);
+    const [unread, sevas, volunteerOnly] = await Promise.all([NotificationModel.listUnread(user.id, 5), donationsOfUser(user), isVolunteerOnly(user.id)]);
     const total = sevas.reduce((sum, d) => sum + Number(d.amountInRupees), 0);
 
     // What the person gave in each of the last six months (zero where nothing), for the chart on their profile.
@@ -134,6 +135,8 @@ meRouter.get(
     sendSuccess(res, {
       data: {
         account: user,
+        // "volunteer": a free volunteer account that has done nothing else yet, shown a short profile. "full": everyone else.
+        access: volunteerOnly ? "volunteer" : "full",
         completion: {
           percent: percent(required, missing),
           missingAccount: accountChecks.filter((c) => !c.filled).map((c) => c.key),

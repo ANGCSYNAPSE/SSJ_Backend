@@ -45,6 +45,13 @@ export const signupFlowLimiter = rateLimit({
   skipSuccessfulRequests: true,
 });
 
+/** Photos sent during signup go to the image host, so one visitor can only send a few in a while. */
+export const signupPhotoLimiter = rateLimit({
+  ...shared,
+  windowMs: 15 * 60 * 1000,
+  max: 12,
+});
+
 /** The contact form is public and sends an email, so one visitor can only send a few messages in a while. */
 export const contactLimiter = rateLimit({
   ...shared,

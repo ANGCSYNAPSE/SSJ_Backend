@@ -8,6 +8,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
+import { isVolunteerOnly } from "../services/access.service.js";
 
 /**
  * A membership card and shareable digital card: membership number, name, photo, city and what the person is on Shyam Jagat,
@@ -73,11 +74,12 @@ const membershipId = (row) =>
 
 /** `own` is the owner looking at their own card, which carries all of their details. */
 async function publicCard(row, { own = false } = {}) {
-  const [kinds, listings, volunteers, membership] = await Promise.all([
+  const [kinds, listings, volunteers, membership, volunteerOnly] = await Promise.all([
     kindsOf(row.id, row.is_member),
     sql(LISTINGS, [row.id]),
     sql(`SELECT city, state, interests FROM volunteers WHERE user_id = $1 AND status = 'approved'`, [row.id]),
     membershipOf(row.id),
+    isVolunteerOnly(row.id),
   ]);
   const volunteer = volunteers[0];
   // The city on the account, or else the one given on an approved registration.
@@ -101,7 +103,8 @@ async function publicCard(row, { own = false } = {}) {
     kinds,
     listings: listings.map((l) => ({ type: l.type, id: l.id, label: CATEGORY_LABELS[l.type], name: l.name, detail: l.detail ?? null, city: place(l.city, l.state) })),
     seva: Array.isArray(volunteer?.interests) ? volunteer.interests : [],
-    referralCode: row.referral_code ?? null,
+    // no Refer & Earn for a volunteer-only account
+    referralCode: volunteerOnly ? null : (row.referral_code ?? null),
     // Phone, email and address: always on the owner's own card; for others only when the owner has chosen to show them.
     contact: showPrivate ? { phone: row.mobile, email: row.email } : null,
     address: showPrivate ? (row.address ?? null) : null,

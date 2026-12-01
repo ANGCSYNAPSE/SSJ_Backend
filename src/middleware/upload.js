@@ -24,6 +24,18 @@ const ALLOWED_MIME = new Set([
 // survive between requests on serverless hosts like Vercel.
 const storage = multer.memoryStorage();
 
+/** A profile photo: an ordinary picture only, at most 4 MB. */
+export const photoUpload = multer({
+  storage,
+  limits: { fileSize: 4 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
+      return cb(ApiError.badRequest("Please choose a JPG, PNG or WebP picture."));
+    }
+    return cb(null, true);
+  },
+});
+
 export const upload = multer({
   storage,
   limits: { fileSize: env.uploads.maxMb * 1024 * 1024 },

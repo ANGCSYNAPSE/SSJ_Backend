@@ -3,7 +3,9 @@ import { z } from "zod";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { validate } from "../middleware/validate.js";
-import { signupFlowLimiter as authLimiter } from "../middleware/rateLimiter.js";
+import { signupFlowLimiter as authLimiter, signupPhotoLimiter } from "../middleware/rateLimiter.js";
+import { photoUpload } from "../middleware/upload.js";
+import { ApiError } from "../utils/ApiError.js";
 import { signupSchema } from "../validators/auth.validator.js";
 import { SignupService } from "../services/signup.service.js";
 import { setRefreshCookie } from "../utils/tokens.js";
@@ -80,6 +82,13 @@ async function sendAccount(req, res, result) {
  *     responses:
  *       200: { description: Saved }
  *       400: { description: Per-field validation errors }
+ * /api/v1/auth/signup/photo:
+ *   post:
+ *     tags: [Auth]
+ *     summary: The profile photo, after the email is verified (multipart; fields pendingId and file; JPG, PNG or WebP, at most 4 MB)
+ *     responses:
+ *       200: { description: The registration state, with photoUrl }
+ *       400: { description: Not a usable picture, or the email is not verified yet }
  * /api/v1/auth/signup/pay/order:
  *   post:
  *     tags: [Auth]
@@ -144,6 +153,18 @@ signupFlowRouter.post(
   validate(profileSchema),
   asyncHandler(async (req, res) => {
     sendSuccess(res, { message: "Details saved.", data: await SignupService.setProfile(req.validated.pendingId, req.validated.profile) });
+  }),
+);
+
+signupFlowRouter.post(
+  "/photo",
+  signupPhotoLimiter,
+  photoUpload.single("file"),
+  asyncHandler(async (req, res) => {
+    const id = pendingId.safeParse(req.body?.pendingId);
+    if (!id.success) throw ApiError.badRequest(id.error.issues[0].message);
+    if (!req.file) throw ApiError.badRequest("Please choose a photo.");
+    sendSuccess(res, { message: "Photo saved.", data: await SignupService.setPhoto(id.data, req.file) });
   }),
 );
 

@@ -17,6 +17,14 @@ export function errorHandler(err, _req, res, _next) {
     });
   }
 
+  // A file that is too big (or too many files): the person can fix it, so it is not a server fault.
+  if (err.name === "MulterError") {
+    return sendError(res, {
+      status: 400,
+      message: err.code === "LIMIT_FILE_SIZE" ? "This file is too large. Please choose a smaller one." : "This file could not be accepted.",
+    });
+  }
+
   // Unique violation that slipped past the pre-checks (e.g. a race between
   // two concurrent signups for the same email, or a duplicate slug).
   if (err.code === "23505") {
