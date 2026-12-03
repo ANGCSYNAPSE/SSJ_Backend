@@ -19,6 +19,12 @@ function toNotification(row) {
   };
 }
 
+/**
+ * Leaves out messages about an event that has since been deleted (their Join and View buttons would lead nowhere).
+ * New deletions also remove these messages; this covers those sent before that, and any race between the two.
+ */
+const LIVE = `NOT (data->>'eventId' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM events e WHERE e.id::text = notifications.data->>'eventId'))`;
+
 /** Postgres "column does not exist": the database has not had migration 058 (notifications.data) yet. */
 const noDataColumn = (error) => error?.code === "42703";
 
@@ -74,14 +80,14 @@ export const NotificationModel = {
 
   async listUnread(userId, limit = 20) {
     const rows = await sql(
-      `SELECT * FROM notifications WHERE user_id = $1 AND read_at IS NULL ORDER BY created_at DESC LIMIT $2`,
+      `SELECT * FROM notifications WHERE user_id = $1 AND read_at IS NULL AND ${LIVE} ORDER BY created_at DESC LIMIT $2`,
       [userId, limit],
     );
     return rows.map(toNotification);
   },
 
   async countUnread(userId) {
-    const [row] = await sql(`SELECT COUNT(*)::int AS n FROM notifications WHERE user_id = $1 AND read_at IS NULL`, [userId]);
+    const [row] = await sql(`SELECT COUNT(*)::int AS n FROM notifications WHERE user_id = $1 AND read_at IS NULL AND ${LIVE}`, [userId]);
     return row.n;
   },
 
@@ -91,7 +97,7 @@ export const NotificationModel = {
    */
   async feed(userId, { limit = 20, before, unreadOnly = false, category } = {}) {
     const params = [userId];
-    const where = ["user_id = $1"];
+    const where = ["user_id = $1", LIVE];
     if (before) {
       params.push(before);
       where.push(`created_at < $${params.length}`);
@@ -118,6 +124,17 @@ export const NotificationModel = {
       [userId, ids ?? null],
     );
     return rows.length;
+  },
+
+  /** Removes every message about an event (it was deleted). Returns how many went. */
+  async removeForEvent(eventId) {
+    try {
+      const rows = await sql(`DELETE FROM notifications WHERE data->>'eventId' = $1::text RETURNING id`, [eventId]);
+      return rows.length;
+    } catch (error) {
+      if (noDataColumn(error)) return 0;
+      throw error;
+    }
   },
 
   /** What an admin has sent to one user, newest first. */

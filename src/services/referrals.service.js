@@ -161,7 +161,7 @@ export async function redeem(code, userId) {
     if (rules.joinerPoints > 0) {
       await sql(
         `INSERT INTO referral_ledger (user_id, kind, points, related_user_id, source_user_id, reason, credit_key)
-         VALUES ($1, 'welcome', $2, $1, $3, 'Welcome points for joining with a referral code', 'welcome:' || $1)
+         VALUES ($1::uuid, 'welcome', $2::int, $1::uuid, $3::uuid, 'Welcome points for joining with a referral code', 'welcome:' || $1::text)
          ON CONFLICT (credit_key) DO NOTHING`,
         [userId, rules.joinerPoints, link.referrer_id],
       );

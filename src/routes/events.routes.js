@@ -7,6 +7,7 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { attachUserIfPresent, requireAdmin, requireAuth } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { EventModel, EventVolunteerModel } from "../models/event.model.js";
+import { NotificationModel } from "../models/notification.model.js";
 import {
   bulkRegistrationsSchema,
   createEventSchema,
@@ -336,7 +337,6 @@ eventsRouter.patch(
 async function tellCancelled(event, reason) {
   const rows = await sql(`SELECT user_id FROM event_registrations WHERE event_id = $1 AND status IN ('pending', 'approved')`, [event.id]).catch(() => []);
   if (!rows.length) return;
-  const { NotificationModel } = await import("../models/notification.model.js");
   await NotificationModel.createMany({
     userIds: rows.map((r) => r.user_id),
     kind: "warning",
@@ -379,6 +379,8 @@ eventsRouter.delete(
     const [{ n }] = await sql(`SELECT COUNT(*)::int AS n FROM event_registrations WHERE event_id = $1`, [id]).catch(() => [{ n: 0 }]);
     if (n > 0) throw ApiError.conflict("People have joined this event, so it cannot be deleted. Cancel it instead: their history is kept.");
     if (!(await EventModel.remove(id))) throw ApiError.notFound("Event not found.");
+    // its invitations and reminders would lead to a page that is gone
+    await NotificationModel.removeForEvent(id).catch((error) => console.error("[events] could not remove notifications:", error.message));
     await audit(req.user.id, "event.delete", "event", id);
     res.status(204).send();
   }),

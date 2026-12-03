@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 /**
  * The stand-in for src/config/database.js in unit tests. A test sets `db.handle` to a function that answers the queries the
  * code under test makes: it gets the query with its spaces collapsed and the parameters, and returns the rows. A query it
@@ -9,9 +10,13 @@ export const db = {
   log: [],
 };
 
+// SQL_DUMP=<file>: every query the tests make is also written there, so it can be checked against a real database
+const dump = process.env.SQL_DUMP;
+
 export async function sql(text, params = []) {
   const q = String(text).replace(/\s+/g, " ").trim();
   db.log.push({ text: q, params });
+  if (dump) appendFileSync(dump, JSON.stringify(q) + "\n");
   if (!db.handle) throw new Error(`No fake database answer set for: ${q.slice(0, 100)}`);
   return db.handle(q, params);
 }

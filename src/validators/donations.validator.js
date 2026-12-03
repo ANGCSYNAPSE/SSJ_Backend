@@ -113,6 +113,10 @@ export const editSevaSchema = z
 
 export const sevaSlugSchema = sevaSlug;
 
+/** The symbols the website can draw on a seva card (SSJ: components/seva/DharmaIcons). */
+export const SEVA_ICONS = ["thali", "cow", "book", "kalash", "paduka", "health", "ambulance", "elder", "shelter", "diya"];
+const hex = z.string().regex(/^#[0-9a-f]{6}$/i, "Choose a colour.");
+
 const words = (min, max, message) => z.string().trim().min(min, message).max(max, `Keep it within ${max} letters.`);
 
 /** One seva's changes. Everything is optional: what is left out stays as the website has it. */
@@ -138,6 +142,18 @@ export const sevaCardSchema = z
       .min(1, "Keep at least one amount.")
       .max(6, "Six amounts at most.")
       .refine((list) => new Set(list.map((o) => o.amount)).size === list.length, "Each amount should appear once."),
+    /* Only for a card the team adds (the website's own cards keep their line, symbol and colours). */
+    custom: z.literal(true),
+    tagline: words(2, 80, "Write a short line for the card."),
+    icon: z.enum(SEVA_ICONS),
+    tone: z.tuple([hex, hex]),
   })
   .partial()
-  .strict();
+  .strict()
+  .superRefine((card, ctx) => {
+    if (!card.custom) return;
+    // a new card needs everything the website shows
+    for (const [field, message] of [["title", "Write the seva's name."], ["hindi", "Write the Hindi name."], ["about", "Write a sentence about this seva."], ["offerings", "Add at least one amount."]]) {
+      if (card[field] === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
+    }
+  });

@@ -181,8 +181,9 @@ export async function join(eventIdOrSlug, userId, { role = "attendee", note, per
   // one row per person and event; a cancelled one is opened again, keeping its story
   const [row] = await sql(
     `INSERT INTO event_registrations (event_id, user_id, role, status, note, performance_type, history, decided_at)
-     SELECT $1, $2, $3, $4, $5, $6, $7::jsonb, CASE WHEN $4 = 'approved' THEN NOW() END
-      WHERE $8::int IS NULL OR (SELECT COUNT(*) FROM event_registrations r WHERE r.event_id = $1 AND r.role = 'attendee' AND r.status IN ('pending', 'approved')) < $8::int
+     -- every value typed: one used twice must not be read as two different types
+     SELECT $1::uuid, $2::uuid, $3::varchar, $4::varchar, $5::text, $6::text, $7::jsonb, CASE WHEN $4::varchar = 'approved' THEN NOW() END
+      WHERE $8::int IS NULL OR (SELECT COUNT(*) FROM event_registrations r WHERE r.event_id = $1::uuid AND r.role = 'attendee' AND r.status IN ('pending', 'approved')) < $8::int
      ON CONFLICT (event_id, user_id) DO UPDATE
        SET role = EXCLUDED.role, status = EXCLUDED.status, note = EXCLUDED.note, performance_type = EXCLUDED.performance_type,
            attendance = 'unknown', cancelled_by = NULL, cancelled_at = NULL, decided_at = EXCLUDED.decided_at, decided_by = NULL,
@@ -404,7 +405,7 @@ export async function issueCertificates(eventId, adminId, registrationIds) {
   for (const row of rows) {
     const [made] = await sql(
       `INSERT INTO certificates (number, user_id, kind, type_id, event_id, registration_id, title, detail, issued_by, approved_by, approved_at)
-       VALUES ($1, $2, $3, (SELECT id FROM certificate_types WHERE key = $3), $4, $5, $6, $7::jsonb, $8, $8, NOW())
+       VALUES ($1::varchar, $2::uuid, $3::varchar, (SELECT id FROM certificate_types WHERE key = $3::varchar), $4::uuid, $5::uuid, $6::varchar, $7::jsonb, $8::uuid, $8::uuid, NOW())
        ON CONFLICT DO NOTHING RETURNING id, number`,
       [certificateNumber(), row.user_id, kind, event.id, row.id, event.title, JSON.stringify({ date: event.startDate, place: event.city || event.location }), adminId],
     );
