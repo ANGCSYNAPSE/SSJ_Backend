@@ -39,6 +39,11 @@ export const audienceSchema = z.discriminatedUnion("mode", [
         verified: z.enum(["yes", "no"]).optional(),
         volunteer: z.enum(["yes", "no"]).optional(),
         interest: z.string().trim().max(80).optional(),
+        // team members (an approved appointment): in any of these teams, holding any of these designations, in this body
+        // or anywhere below it
+        teams: z.array(z.enum(["management", "national", "international"])).max(3).optional(),
+        designationIds: z.array(z.string().uuid()).max(100).optional(),
+        bodyId: z.string().uuid().optional(),
       })
       .refine((s) => Object.values(s).some((v) => v !== undefined && !(Array.isArray(v) && v.length === 0)), {
         message: "Choose at least one filter, or send to everyone.",

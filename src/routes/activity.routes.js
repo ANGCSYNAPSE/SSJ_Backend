@@ -50,8 +50,23 @@ adminActivityRouter.get(
        ORDER BY at DESC LIMIT 30`,
     );
 
+    // People joining or leaving an event (kept apart: the table only exists after migration 058)
+    const joins = await sql(
+      `SELECT CASE WHEN r.status = 'cancelled' THEN 'event_cancel' ELSE 'event_join' END AS kind, r.id::text AS id, u.full_name AS who,
+              e.title AS detail, NULL::numeric AS amount, COALESCE(r.cancelled_at, r.created_at) AS at, r.role AS role, e.id::text AS event_id
+         FROM event_registrations r JOIN users u ON u.id = r.user_id JOIN events e ON e.id = r.event_id
+        ORDER BY COALESCE(r.cancelled_at, r.created_at) DESC LIMIT 10`,
+    ).catch(() => []);
+    rows.push(...joins);
+    rows.sort((a, b) => new Date(b.at) - new Date(a.at));
+    rows.splice(30);
+
     const describe = (row) => {
       switch (row.kind) {
+        case "event_join":
+          return { title: `${row.who} joined ${row.detail}`, detail: row.role === "attendee" ? "To attend" : `As ${row.role}`, link: `/events/${row.event_id}/manage` };
+        case "event_cancel":
+          return { title: `${row.who} cancelled`, detail: row.detail, link: `/events/${row.event_id}/manage` };
         case "signup":
           return { title: `${row.who} joined`, detail: "New member", link: "/verification" };
         case "registration":

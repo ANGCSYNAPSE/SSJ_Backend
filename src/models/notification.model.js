@@ -12,24 +12,38 @@ function toNotification(row) {
     title: row.title,
     message: row.message,
     link: row.link,
+    // what the buttons of the message act on, e.g. { type: "event_invite", eventId, slug }
+    data: row.data ?? null,
     createdAt: row.created_at,
     readAt: row.read_at,
   };
 }
 
+/** Postgres "column does not exist": the database has not had migration 058 (notifications.data) yet. */
+const noDataColumn = (error) => error?.code === "42703";
+
 export const NotificationModel = {
   /**
    * One row per recipient; ids that aren't a live account are skipped. Returns how many were sent.
-   * `broadcastId` ties the rows to one admin broadcast.
+   * `broadcastId` ties the rows to one admin broadcast. With a `dedupeKey` a person gets it at most once.
    */
-  async createMany({ userIds, kind = "info", category = "announcement", title, message, link, createdBy, broadcastId }) {
-    const rows = await sql(
-      `INSERT INTO notifications (user_id, kind, category, title, message, link, created_by, broadcast_id)
-       SELECT u.id, $2, $3, $4, $5, $6, $7, $8 FROM users u
-       WHERE u.id = ANY($1::uuid[]) AND u.deleted_at IS NULL
-       RETURNING id`,
-      [userIds, kind, category, title ?? null, message, link ?? null, createdBy ?? null, broadcastId ?? null],
-    );
+  async createMany({ userIds, kind = "info", category = "announcement", title, message, link, createdBy, broadcastId, data, dedupeKey }) {
+    const run = (withData) =>
+      sql(
+        `INSERT INTO notifications (user_id, kind, category, title, message, link, created_by, broadcast_id, dedupe_key${withData ? ", data" : ""})
+         SELECT u.id, $2, $3, $4, $5, $6, $7, $8, $9${withData ? ", $10::jsonb" : ""} FROM users u
+         WHERE u.id = ANY($1::uuid[]) AND u.deleted_at IS NULL
+         ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+         RETURNING id`,
+        [userIds, kind, category, title ?? null, message, link ?? null, createdBy ?? null, broadcastId ?? null, dedupeKey ?? null, ...(withData ? [JSON.stringify(data)] : [])],
+      );
+    let rows;
+    try {
+      rows = await run(Boolean(data));
+    } catch (error) {
+      if (!(data && noDataColumn(error))) throw error;
+      rows = await run(false);
+    }
     return rows.length;
   },
 
@@ -38,14 +52,21 @@ export const NotificationModel = {
    * sent at most once per person, so a payment confirmed by both the browser and the webhook gives one message.
    * Never throws: a missed notification must not undo the payment or the review it describes.
    */
-  async notify(userId, { kind = "info", category = "system", title, message, link, dedupeKey }) {
-    try {
-      await sql(
-        `INSERT INTO notifications (user_id, kind, category, title, message, link, dedupe_key)
-         SELECT u.id, $2, $3, $4, $5, $6, $7 FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL
+  async notify(userId, { kind = "info", category = "system", title, message, link, dedupeKey, data }) {
+    const run = (withData) =>
+      sql(
+        `INSERT INTO notifications (user_id, kind, category, title, message, link, dedupe_key${withData ? ", data" : ""})
+         SELECT u.id, $2, $3, $4, $5, $6, $7${withData ? ", $8::jsonb" : ""} FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL
          ON CONFLICT (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
-        [userId, kind, category, title ?? null, message, link ?? null, dedupeKey ?? null],
+        [userId, kind, category, title ?? null, message, link ?? null, dedupeKey ?? null, ...(withData ? [JSON.stringify(data)] : [])],
       );
+    try {
+      try {
+        await run(Boolean(data));
+      } catch (error) {
+        if (!(data && noDataColumn(error))) throw error;
+        await run(false);
+      }
     } catch (error) {
       console.error("[notifications] could not notify:", error.message);
     }

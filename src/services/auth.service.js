@@ -12,6 +12,7 @@ import { VolunteerModel, toVolunteer } from "../models/volunteer.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { signAccessToken } from "../utils/tokens.js";
 import { RefreshTokens } from "../models/refreshToken.model.js";
+import { accessOf } from "../middleware/permissions.js";
 
 /**
  * Business logic for authentication. Controllers stay thin: they parse input
@@ -44,7 +45,9 @@ export const AuthService = {
     // While online payment is paused, the site does not hold anyone back, or remind them, for an unpaid fee.
     // "volunteer": free, and nothing else done yet; the site shows such an account less (no bell, a short profile).
     const access = volunteer && (await isVolunteerOnly(user.id)) ? "volunteer" : "full";
-    return { ...user, profiles, volunteer: toVolunteer(volunteer) ?? undefined, registrationFee, paymentsPaused: env.paymentsPaused, access };
+    // an admin's role and what it allows, so the admin panel shows only what they may use
+    const admin = user.role === "admin" ? await accessOf(user.id) : undefined;
+    return { ...user, profiles, volunteer: toVolunteer(volunteer) ?? undefined, registrationFee, paymentsPaused: env.paymentsPaused, access, ...(admin ? { admin } : {}) };
   },
 
   /**

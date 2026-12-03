@@ -304,7 +304,18 @@ registrationWebhookRouter.post(
           await notifyPaid(await RegistrationPaymentModel.markPaid(orderId, payment?.id));
         }
       } else if (event.event === "payment.failed") {
-        await RegistrationPaymentModel.markFailed(orderId, payment?.id, payment?.error_description);
+        const failed = await RegistrationPaymentModel.markFailed(orderId, payment?.id, payment?.error_description);
+        // one message per order, however many failed attempts Razorpay reports for it
+        if (failed?.userId)
+          await NotificationModel.notify(failed.userId, {
+            kind: "warning",
+            category: "payment",
+            title: "Payment did not go through",
+            message: `Your payment of ₹${Number(failed.amountInRupees).toLocaleString("en-IN")} towards the registration fee was not completed. Nothing was charged; you can try again.`,
+            link: "/profile#membership",
+            dedupeKey: `payment-failed:${orderId}`,
+            data: { type: "payment_failed" },
+          }).catch(() => {});
       }
     }
     if (["refund.created", "refund.processed", "refund.failed"].includes(event.event)) {

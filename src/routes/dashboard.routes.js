@@ -88,3 +88,81 @@ dashboardRouter.get(
     sendSuccess(res, { data: { stats, donationTrends, activity } });
   }),
 );
+
+/**
+ * @openapi
+ * /api/v1/admin/dashboard/platform:
+ *   get:
+ *     tags: [Admin Dashboard]
+ *     summary: The platform's numbers (members, teams, events, what waits for approval or payment, points, recent actions)
+ *     security: [{ bearerAuth: [] }]
+ */
+dashboardRouter.get(
+  "/platform",
+  ...requireAdmin,
+  asyncHandler(async (_req, res) => {
+    // each number from its own records; a part whose tables do not exist yet (before its migration) is null
+    const missing = (error) => error?.code === "42703" || error?.code === "42P01";
+    const one = (text) =>
+      sql(text)
+        .then((rows) => rows[0] ?? null)
+        .catch((error) => {
+          if (missing(error)) return null;
+          throw error;
+        });
+    const many = (text) =>
+      sql(text).catch((error) => {
+        if (missing(error)) return null;
+        throw error;
+      });
+
+    const [people, teams, events, waiting, changes, points, seva, certificates, recent] = await Promise.all([
+      one(`SELECT (SELECT COUNT(*)::int FROM users WHERE deleted_at IS NULL AND role <> 'admin') AS users,
+                  (SELECT COUNT(DISTINCT user_id)::int FROM registration_payments WHERE status = 'paid' AND net_amount_in_rupees > 0 AND paid_at > NOW() - INTERVAL '1 year') AS active_memberships,
+                  (SELECT COUNT(*)::int FROM volunteers WHERE status = 'approved') AS volunteers,
+                  (SELECT COUNT(DISTINCT user_id)::int FROM all_registrations WHERE status = 'approved' AND type::text IN ('artist', 'dancer', 'musician')) AS artists`),
+      many(`SELECT b.team, COUNT(DISTINCT a.user_id)::int AS members FROM team_appointments a JOIN org_bodies b ON b.id = a.body_id WHERE a.status = 'approved' GROUP BY b.team`),
+      one(`SELECT COUNT(*) FILTER (WHERE status = 'published' AND start_date <= NOW() AND COALESCE(end_date, start_date + INTERVAL '1 day') >= NOW())::int AS live,
+                  COUNT(*) FILTER (WHERE status = 'published' AND start_date > NOW())::int AS upcoming,
+                  COUNT(*) FILTER (WHERE status = 'published' AND COALESCE(end_date, start_date + INTERVAL '1 day') < NOW())::int AS ended,
+                  (SELECT COUNT(*)::int FROM event_registrations r JOIN events e ON e.id = r.event_id WHERE r.status = 'pending' AND COALESCE(e.end_date, e.start_date) >= NOW()) AS registrations_waiting
+             FROM events`),
+      one(`SELECT COUNT(*) FILTER (WHERE status = 'pending_approval')::int AS team_approvals,
+                  COUNT(*) FILTER (WHERE status = 'pending_payment')::int AS team_payments,
+                  COALESCE(SUM(amount_due) FILTER (WHERE status = 'pending_payment'), 0)::int AS team_payments_due
+             FROM team_appointments`),
+      one(`SELECT COUNT(*) FILTER (WHERE status IN ('offered', 'awaiting_payment', 'awaiting_approval'))::int AS open,
+                  COUNT(*) FILTER (WHERE status = 'awaiting_payment')::int AS awaiting_payment
+             FROM designation_change_requests`),
+      one(`SELECT COALESCE(SUM(l.points), 0)::int AS total FROM referral_ledger l
+            WHERE l.status = 'credited' AND (l.kind <> 'referral' OR NOT EXISTS (SELECT 1 FROM users n WHERE n.id = l.related_user_id AND n.deleted_at IS NOT NULL))`),
+      one(`SELECT COUNT(*) FILTER (WHERE status IN ('joined', 'reported'))::int AS waiting, COUNT(*) FILTER (WHERE status = 'verified')::int AS verified FROM seva_participations`),
+      one(`SELECT COUNT(*) FILTER (WHERE status = 'issued')::int AS issued, COUNT(*) FILTER (WHERE status = 'pending')::int AS pending FROM certificates`),
+      many(`SELECT l.action, l.entity, l.created_at, u.full_name AS actor FROM audit_logs l LEFT JOIN users u ON u.id = l.actor_id ORDER BY l.created_at DESC LIMIT 10`),
+    ]);
+    const team = (key) => (teams ? (teams.find((t) => t.team === key)?.members ?? 0) : null);
+    sendSuccess(res, {
+      data: {
+        users: people?.users ?? null,
+        activeMemberships: people?.active_memberships ?? null,
+        volunteers: people?.volunteers ?? null,
+        artists: people?.artists ?? null,
+        teams: { management: team("management"), national: team("national"), international: team("international") },
+        events: events ? { live: events.live, upcoming: events.upcoming, ended: events.ended, registrationsWaiting: events.registrations_waiting } : null,
+        waiting: {
+          teamApprovals: waiting?.team_approvals ?? null,
+          teamPayments: waiting?.team_payments ?? null,
+          teamPaymentsDue: waiting?.team_payments_due ?? null,
+          changesOpen: changes?.open ?? null,
+          changesAwaitingPayment: changes?.awaiting_payment ?? null,
+          sevaToVerify: seva?.waiting ?? null,
+          certificatesToApprove: certificates?.pending ?? null,
+        },
+        referralPoints: points?.total ?? null,
+        sevaVerified: seva?.verified ?? null,
+        certificatesIssued: certificates?.issued ?? null,
+        recent: (recent ?? []).map((r) => ({ action: r.action, entity: r.entity, at: r.created_at, actor: r.actor })),
+      },
+    });
+  }),
+);

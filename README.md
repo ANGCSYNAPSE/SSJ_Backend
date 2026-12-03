@@ -27,6 +27,11 @@ npm run dev
 | `npm start`       | Start the server                               |
 | `npm run migrate` | Apply pending SQL migrations (idempotent)      |
 | `npm run lint`    | Run ESLint                                     |
+| `npm run test:unit` | Unit tests, no database (`tests/unit`)       |
+| `npm test`        | API tests against a database: set `TEST_DATABASE_URL` to a Neon branch, never the live one |
+
+The events, referrals, teams, payments, certificates, seva activities and notifications added in 2026 are described in
+[docs/PLATFORM_GUIDE.md](docs/PLATFORM_GUIDE.md), including how to put them live and how to check them.
 
 ## Structure
 

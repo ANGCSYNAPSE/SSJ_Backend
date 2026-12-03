@@ -6,6 +6,7 @@ import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
 import { UserModel } from "../models/user.model.js";
 import { ReferralModel, isMissingSchema, normaliseCode } from "../models/referral.model.js";
+import { redeem as redeemReferral } from "./referrals.service.js";
 import { RegistrationPaymentModel } from "../models/registrationPayment.model.js";
 import { NotificationModel } from "../models/notification.model.js";
 import { PAYMENT_APP, PAYMENT_PURPOSE, allowedPayment, feeState, getRegistrationFee } from "../config/plans.js";
@@ -590,7 +591,7 @@ export const SignupService = {
 
     // Whoever invited them earns their points now that the account really exists. A failure here must not undo the account.
     if (pending.referral_code && !free) {
-      await ReferralModel.redeem(pending.referral_code, result.user.id).catch((error) =>
+      await redeemReferral(pending.referral_code, result.user.id).catch((error) =>
         console.error(`[referral] could not credit code ${pending.referral_code} for account ${result.user.id}:`, error.message),
       );
     }

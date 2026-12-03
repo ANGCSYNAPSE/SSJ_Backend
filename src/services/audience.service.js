@@ -15,6 +15,10 @@ import { getRegistrationFee } from "../config/plans.js";
  *   verified:     "yes" (an admin has verified the account) | "no" (not verified yet)
  *   volunteer:    "yes" (registered as a volunteer) | "no" (not a volunteer)
  *   interest:     a volunteer who wants to help with this seva (as written on the volunteer form)
+ *   teams:        holds an approved appointment in any of these teams (management, national, international)
+ *   designationIds: holds an approved appointment to any of these designations
+ *   bodyId:       holds an approved appointment in this body or any body below it (a state and its districts...)
+ * The three team filters apply to the same appointment: "Presidents in Rajasthan" is designation + body.
  */
 const MAX_AUDIENCE = 20_000;
 
@@ -61,6 +65,17 @@ async function build(audience) {
   if (segment.volunteer) where.push(`${segment.volunteer === "yes" ? "" : "NOT "}EXISTS (SELECT 1 FROM volunteers vv WHERE vv.user_id = u.id)`);
   if (segment.interest) where.push(`EXISTS (SELECT 1 FROM volunteers vi WHERE vi.user_id = u.id AND vi.interests ? ${add(segment.interest)})`);
   if (segment.verified) where.push(segment.verified === "yes" ? "u.is_verified = TRUE" : "u.is_verified = FALSE");
+  if (segment.teams?.length || segment.designationIds?.length || segment.bodyId) {
+    const on = ["ta.user_id = u.id", "ta.status = 'approved'"];
+    if (segment.teams?.length) on.push(`tb.team = ANY(${add(segment.teams)}::text[])`);
+    if (segment.designationIds?.length) on.push(`ta.designation_id = ANY(${add(segment.designationIds)}::uuid[])`);
+    if (segment.bodyId)
+      on.push(
+        `ta.body_id IN (WITH RECURSIVE below(id, depth) AS (SELECT id, 0 FROM org_bodies WHERE id = ${add(segment.bodyId)}::uuid
+           UNION ALL SELECT b.id, below.depth + 1 FROM org_bodies b JOIN below ON b.parent_id = below.id WHERE below.depth < 50) SELECT id FROM below)`,
+      );
+    where.push(`EXISTS (SELECT 1 FROM team_appointments ta JOIN org_bodies tb ON tb.id = ta.body_id WHERE ${on.join(" AND ")})`);
+  }
 
   return { text: `SELECT u.id FROM users u WHERE ${where.join(" AND ")}`, params };
 }
