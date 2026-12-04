@@ -1,8 +1,12 @@
 import { ApiError } from "../utils/ApiError.js";
 import { verifyAccessToken } from "../utils/tokens.js";
+import { activeAccount, issuedTooEarly } from "./accountStatus.js";
 
-/** Requires a valid Bearer access token; attaches { id, role } to req.user. */
-export function requireAuth(req, _res, next) {
+/**
+ * Requires a valid Bearer access token for an account that still exists and is not blocked; attaches
+ * { id, role } to req.user. The role comes from the database, so a changed role applies at once.
+ */
+export async function requireAuth(req, _res, next) {
   const header = req.headers.authorization ?? "";
   const [scheme, token] = header.split(" ");
 
@@ -10,12 +14,21 @@ export function requireAuth(req, _res, next) {
     return next(ApiError.unauthorized("Authentication required."));
   }
 
+  let payload;
   try {
-    const payload = verifyAccessToken(token);
-    req.user = { id: payload.sub, role: payload.role };
-    return next();
+    payload = verifyAccessToken(token);
   } catch {
     return next(ApiError.unauthorized("Session expired. Please sign in again."));
+  }
+
+  try {
+    const account = await activeAccount(payload.sub);
+    if (!account) return next(ApiError.unauthorized("This account is no longer active. Please sign in again."));
+    if (issuedTooEarly(account, payload.iat)) return next(ApiError.unauthorized("You were signed out. Please sign in again."));
+    req.user = { id: payload.sub, role: account.role };
+    return next();
+  } catch (error) {
+    return next(error);
   }
 }
 
@@ -26,16 +39,17 @@ export function requireAuth(req, _res, next) {
  * `publicRead`). Without this, req.user is never set on those routes, so an
  * admin's token is silently ignored and everyone gets the public view.
  */
-export function attachUserIfPresent(req, _res, next) {
+export async function attachUserIfPresent(req, _res, next) {
   const header = req.headers.authorization ?? "";
   const [scheme, token] = header.split(" ");
 
   if (scheme === "Bearer" && token) {
     try {
       const payload = verifyAccessToken(token);
-      req.user = { id: payload.sub, role: payload.role };
+      const account = await activeAccount(payload.sub);
+      if (account && !issuedTooEarly(account, payload.iat)) req.user = { id: payload.sub, role: account.role };
     } catch {
-      // Invalid/expired token on an optional-auth route: fall through as anonymous.
+      // Invalid/expired token, or a deleted account, on an optional-auth route: fall through as anonymous.
     }
   }
 

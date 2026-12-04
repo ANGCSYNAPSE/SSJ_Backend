@@ -6,7 +6,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { rowToEntity } from "../db/sqlRepository.js";
 import { NotificationModel } from "../models/notification.model.js";
 import { isVolunteerOnly } from "./access.service.js";
-import { redeem as redeemReferral } from "./referrals.service.js";
+import { redeem as redeemReferral, welcomeToNetwork } from "./referrals.service.js";
 import { normaliseCode } from "../models/referral.model.js";
 import { advanceChange, rebuildAllocations } from "./teamPayments.service.js";
 import { syncTeamCertificates } from "./certificates.service.js";
@@ -755,6 +755,7 @@ export async function registerByAdmin(input, adminId) {
     );
     userId = user.id;
     await audit(adminId, "team.person.create", "user", userId, { fullName });
+    await welcomeToNetwork(userId);
   }
   if (input.photoUrl) await sql(`UPDATE users SET avatar_url = $2 WHERE id = $1`, [userId, input.photoUrl]);
 

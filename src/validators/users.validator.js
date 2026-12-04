@@ -28,3 +28,8 @@ export const createUserSchema = z.object({
   avatarUrl: z.string().url().optional(),
   status: z.enum(["active", "suspended", "pending"]).default("pending"),
 });
+
+/** Bulk delete from the users list: up to one page's worth of selected accounts at once. */
+export const bulkDeleteSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1, "Choose at least one account.").max(500),
+});

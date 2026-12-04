@@ -4,7 +4,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { upload } from "../middleware/upload.js";
-import { uploadBufferToCloudinary } from "../services/cloudinary.service.js";
+import { storeFile } from "../services/media.service.js";
 
 /**
  * @openapi
@@ -58,13 +58,13 @@ uploadsRouter.post(
   upload.single("file"),
   asyncHandler(async (req, res) => {
     if (!req.file) throw ApiError.badRequest("No file received (expected field name 'file')");
-    const result = await uploadBufferToCloudinary(req.file.buffer, { mimeType: req.file.mimetype });
+    const result = await storeFile(req.file.buffer, { mimeType: req.file.mimetype });
     sendSuccess(res, {
       status: 201,
       message: "Uploaded.",
       data: {
-        url: result.secure_url,
-        publicId: result.public_id,
+        url: result.url,
+        publicId: result.publicId,
         mimeType: req.file.mimetype,
         size: req.file.size,
       },

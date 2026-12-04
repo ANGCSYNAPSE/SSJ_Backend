@@ -218,6 +218,17 @@ router.post("/logout", authController.logout);
 
 /**
  * @openapi
+ * /api/v1/auth/logout-everywhere:
+ *   post:
+ *     tags: [Auth]
+ *     summary: Sign this account out on every device
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post("/logout-everywhere", requireAuth, authController.logoutEverywhere);
+
+/**
+ * @openapi
  * /api/v1/auth/me:
  *   get:
  *     tags: [Auth]

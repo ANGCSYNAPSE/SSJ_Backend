@@ -129,6 +129,16 @@ export const UserModel = {
     return rows.length > 0;
   },
 
+  /** Soft-deletes several accounts at once, never the one given as `keepId`; returns the ids removed. */
+  async softDeleteMany(ids, keepId) {
+    const rows = await sql`
+      UPDATE users SET deleted_at = NOW()
+      WHERE id = ANY(${ids}::uuid[]) AND id <> ${keepId} AND deleted_at IS NULL
+      RETURNING id
+    `;
+    return rows.map((row) => row.id);
+  },
+
   async setPassword(id, passwordHash) {
     await sql`UPDATE users SET password_hash = ${passwordHash} WHERE id = ${id}`;
   },

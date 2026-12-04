@@ -13,7 +13,9 @@ export const db = {
 // SQL_DUMP=<file>: every query the tests make is also written there, so it can be checked against a real database
 const dump = process.env.SQL_DUMP;
 
-export async function sql(text, params = []) {
+export async function sql(text, ...rest) {
+  // Called as sql`... ${a} ... ${b}` the values arrive one by one; called as sql(text, [a, b]) they come as a list.
+  const params = Array.isArray(text) && text.raw ? rest : (rest[0] ?? []);
   const q = String(text).replace(/\s+/g, " ").trim();
   db.log.push({ text: q, params });
   if (dump) appendFileSync(dump, JSON.stringify(q) + "\n");

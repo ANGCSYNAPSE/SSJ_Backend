@@ -1,4 +1,5 @@
 import rateLimit from "express-rate-limit";
+import { verifyAccessToken } from "../utils/tokens.js";
 
 const shared = {
   // Tests make many deliberate bad requests in a row; they must not trip the limits.
@@ -12,11 +13,32 @@ const shared = {
   },
 };
 
-/** Baseline limit applied to the whole API. */
+/**
+ * Who a request is counted against. A signed-in person is counted by their account, so people who share one
+ * address (a family on one Wi-Fi, an office, or every visitor whose call the website forwards) do not use up
+ * each other's allowance. Anyone else is counted by address.
+ */
+function personKey(req) {
+  const [scheme, token] = (req.headers.authorization ?? "").split(" ");
+  if (scheme === "Bearer" && token) {
+    try {
+      return `user:${verifyAccessToken(token).sub}`;
+    } catch {
+      // an expired or bad token is counted by address
+    }
+  }
+  return `ip:${req.ip}`;
+}
+
+/**
+ * Baseline limit applied to the whole API. Reading pages is cheap and a single page can make many calls, so
+ * reads get a much larger allowance than changes. Logins, signup, contact and codes keep their own tight limits.
+ */
 export const apiLimiter = rateLimit({
   ...shared,
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  max: (req) => (req.method === "GET" || req.method === "HEAD" ? 2000 : 400),
+  keyGenerator: personKey,
 });
 
 /** The signup availability check can reveal which emails are registered, so keep it modest. */

@@ -10,6 +10,8 @@ import {
   readRefreshCookie,
 } from "../utils/tokens.js";
 import { RefreshTokens } from "../models/refreshToken.model.js";
+import { sql } from "../config/database.js";
+import { forgetAccount } from "../middleware/accountStatus.js";
 import { SignupService } from "../services/signup.service.js";
 
 const sessionContext = (req) => ({ ip: req.ip, userAgent: req.headers["user-agent"] });
@@ -98,6 +100,18 @@ export const logout = asyncHandler(async (req, res) => {
   if (token) await RefreshTokens.revoke(token);
   clearRefreshCookie(res);
   return sendSuccess(res, { message: "Signed out successfully." });
+});
+
+/**
+ * Signs this account out on every device: every saved sign-in is ended and every sign-in token made until now stops
+ * working. The person signs in again where they want to.
+ */
+export const logoutEverywhere = asyncHandler(async (req, res) => {
+  await sql`UPDATE users SET tokens_valid_after = NOW() WHERE id = ${req.user.id}`;
+  await RefreshTokens.revokeAllForUser(req.user.id);
+  forgetAccount(req.user.id);
+  clearRefreshCookie(res);
+  return sendSuccess(res, { message: "Signed out on every device." });
 });
 
 export const me = asyncHandler(async (req, res) => {

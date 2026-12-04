@@ -9,7 +9,10 @@ import bcrypt from "bcryptjs";
 import { env } from "../config/env.js";
 import { AuthService } from "../services/auth.service.js";
 import { setVerified } from "../services/verification.service.js";
-import { changeRoleSchema, createUserSchema, updateUserSchema } from "../validators/users.validator.js";
+import { RefreshTokens } from "../models/refreshToken.model.js";
+import { forgetAccount } from "../middleware/accountStatus.js";
+import { welcomeToNetwork } from "../services/referrals.service.js";
+import { bulkDeleteSchema, changeRoleSchema, createUserSchema, updateUserSchema } from "../validators/users.validator.js";
 
 /**
  * @openapi
@@ -111,6 +114,8 @@ adminUsersRouter.post(
       isVerified: status !== "pending",
       isBlocked: status === "suspended",
     });
+    // an account the admin adds is under the main account like everyone else
+    await welcomeToNetwork(user.id);
     sendSuccess(res, { status: 201, message: "User created.", data: user });
   }),
 );
@@ -153,6 +158,8 @@ adminUsersRouter.patch(
     }
 
     const updated = await UserModel.update(req.params.id, patch);
+    if (patch.isBlocked) await signOutEverywhere([req.params.id]);
+    else forgetAccount(req.params.id);
     // Verification goes through one place so the person is told and the date is recorded.
     if (status) await setVerified([req.params.id], status !== "pending", req.user.id);
     sendSuccess(res, { message: "Updated.", data: updated });
@@ -168,9 +175,38 @@ adminUsersRouter.delete(
     }
     const removed = await UserModel.softDelete(req.params.id);
     if (!removed) throw ApiError.notFound();
+    await signOutEverywhere([req.params.id]);
     res.status(204).send();
   }),
 );
+
+/**
+ * Deletes several accounts at once (the "Delete selected" action). The admin's own account is skipped.
+ * Each removed person is signed out everywhere straight away.
+ */
+adminUsersRouter.post(
+  "/bulk-delete",
+  ...requireAdmin,
+  validate(bulkDeleteSchema),
+  asyncHandler(async (req, res) => {
+    const ids = [...new Set(req.validated.ids)];
+    const removed = await UserModel.softDeleteMany(ids, req.user.id);
+    await signOutEverywhere(removed);
+    const skippedSelf = ids.includes(req.user.id);
+    sendSuccess(res, {
+      message: `${removed.length} account${removed.length === 1 ? "" : "s"} deleted.${skippedSelf ? " Your own account was kept." : ""}`,
+      data: { deleted: removed, skippedSelf },
+    });
+  }),
+);
+
+/** Ends every session of these accounts: their saved sign-ins stop working and the next call is refused. */
+async function signOutEverywhere(ids) {
+  for (const id of ids) {
+    forgetAccount(id);
+    await RefreshTokens.revokeAllForUser(id);
+  }
+}
 
 adminUsersRouter.post(
   "/:id/reset-password-link",
@@ -189,6 +225,7 @@ adminUsersRouter.patch(
   asyncHandler(async (req, res) => {
     const updated = await UserModel.setBlocked(req.params.id, true);
     if (!updated) throw ApiError.notFound();
+    await signOutEverywhere([req.params.id]);
     sendSuccess(res, { message: "Blocked.", data: updated });
   }),
 );
@@ -199,6 +236,7 @@ adminUsersRouter.patch(
   asyncHandler(async (req, res) => {
     const updated = await UserModel.setBlocked(req.params.id, false);
     if (!updated) throw ApiError.notFound();
+    forgetAccount(req.params.id);
     sendSuccess(res, { message: "Unblocked.", data: updated });
   }),
 );
@@ -210,6 +248,7 @@ adminUsersRouter.patch(
   asyncHandler(async (req, res) => {
     const updated = await UserModel.setRole(req.params.id, req.validated.role);
     if (!updated) throw ApiError.notFound();
+    forgetAccount(req.params.id);
     sendSuccess(res, { message: "Role updated.", data: updated });
   }),
 );

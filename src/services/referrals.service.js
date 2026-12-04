@@ -1,7 +1,7 @@
 import { sql } from "../config/database.js";
 import { ApiError } from "../utils/ApiError.js";
 import { NotificationModel } from "../models/notification.model.js";
-import { ReferralModel, REFERRAL_POINTS, WELCOME_POINTS, isMissingSchema } from "../models/referral.model.js";
+import { ReferralModel, REFERRAL_POINTS, WELCOME_POINTS, isMissingSchema, normaliseCode, ownerIdOf } from "../models/referral.model.js";
 
 /**
  * The referral network (migration 059). Each person has one referrer (the `referrals` table), so the people above someone form
@@ -14,7 +14,20 @@ const RULES_KEY = "referral_rules";
 /** A safety stop for walking the tree; no real network is this deep. */
 const DEPTH = 10000;
 
-export const DEFAULT_RULES = { joinerPoints: WELCOME_POINTS, levelPoints: [REFERRAL_POINTS, 10], deeperPoints: 0, milestoneBasis: "network" };
+/**
+ * rootUserId: the main account (Shyam Jagat's own). It sits at the top of the whole tree: everyone who joined without a code
+ * is placed directly under it, so every person is somewhere below it. null = the first full admin.
+ * rootPoints: what the main account earns for every new person anywhere in the tree (unless it already earns for that
+ * person as an ordinary referrer).
+ */
+export const DEFAULT_RULES = {
+  joinerPoints: WELCOME_POINTS,
+  levelPoints: [REFERRAL_POINTS, 10],
+  deeperPoints: 0,
+  milestoneBasis: "network",
+  rootUserId: null,
+  rootPoints: 10,
+};
 
 /** Points a referral pays at `level` (1 = the code's owner). */
 export const pointsAt = (rules, level) => (level <= rules.levelPoints.length ? rules.levelPoints[level - 1] ?? 0 : rules.deeperPoints);
@@ -27,7 +40,59 @@ export async function readRules() {
     levelPoints: Array.isArray(value.levelPoints) ? value.levelPoints.map((n) => Number(n) || 0) : DEFAULT_RULES.levelPoints,
     deeperPoints: Number.isInteger(value.deeperPoints) ? value.deeperPoints : DEFAULT_RULES.deeperPoints,
     milestoneBasis: value.milestoneBasis === "direct" ? "direct" : "network",
+    rootUserId: typeof value.rootUserId === "string" && value.rootUserId ? value.rootUserId : null,
+    rootPoints: Number.isInteger(value.rootPoints) ? value.rootPoints : DEFAULT_RULES.rootPoints,
   };
+}
+
+/**
+ * The main account at the top of the tree: the one chosen in the rules while it is an active admin account, otherwise the
+ * first full admin (one without a limited role). null when there is no admin at all.
+ */
+export async function mainAccountId(rules) {
+  if (rules.rootUserId) {
+    const [chosen] = await sql(`SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND is_blocked = FALSE AND role = 'admin'`, [rules.rootUserId]);
+    if (chosen) return chosen.id;
+  }
+  const [first] = await sql(
+    `SELECT id FROM users
+      WHERE role = 'admin' AND deleted_at IS NULL AND is_blocked = FALSE AND (to_jsonb(users) ->> 'admin_role_id') IS NULL
+      ORDER BY created_at LIMIT 1`,
+  );
+  return first?.id ?? null;
+}
+
+/**
+ * The main account earns `rootPoints` for each new person (newUserIds null = everyone, for "credit earlier referrals"), unless
+ * it already earned for that person as their referrer or higher up. Pays nothing twice.
+ */
+export async function creditMainAccount(newUserIds, rules) {
+  if (!(rules.rootPoints > 0)) return [];
+  const root = await mainAccountId(rules);
+  if (!root) return [];
+  return sql(
+    `INSERT INTO referral_ledger (user_id, kind, points, related_user_id, source_user_id, reason, credit_key)
+     SELECT $1::uuid, 'network', $2::int, n.id, (SELECT r.referrer_id FROM referrals r WHERE r.referred_user_id = n.id),
+            'Joined Shyam Jagat (main account)', 'network:' || n.id
+       FROM users n
+      WHERE n.deleted_at IS NULL AND n.id <> $1::uuid AND ($3::uuid[] IS NULL OR n.id = ANY($3::uuid[]))
+        AND NOT EXISTS (SELECT 1 FROM referral_ledger x WHERE x.user_id = $1::uuid AND x.related_user_id = n.id AND x.kind = 'referral')
+     ON CONFLICT (credit_key) DO NOTHING
+     RETURNING user_id, points, related_user_id`,
+    [root, rules.rootPoints, newUserIds],
+  );
+}
+
+/**
+ * A new account now exists (with or without a code): the main account earns for it. Called after every way an account is
+ * made; a failure never stops the account.
+ */
+export async function welcomeToNetwork(userId) {
+  try {
+    await creditMainAccount([userId], await readRules());
+  } catch (error) {
+    if (!isMissingSchema(error)) console.error("[referral] main account:", error.message);
+  }
 }
 
 export async function saveRules(rules, adminId) {
@@ -52,7 +117,40 @@ async function audit(actorId, action, entityId, detail) {
 }
 
 /** Rows that count towards a balance: a referral stops counting if the person who joined has left. */
-const COUNTED = `l.status = 'credited' AND (l.kind <> 'referral' OR NOT EXISTS (SELECT 1 FROM users n WHERE n.id = l.related_user_id AND n.deleted_at IS NOT NULL))`;
+const COUNTED = `l.status = 'credited' AND (l.kind NOT IN ('referral', 'network') OR NOT EXISTS (SELECT 1 FROM users n WHERE n.id = l.related_user_id AND n.deleted_at IS NOT NULL))`;
+
+/**
+ * Where points came from, as SUM/COUNT columns over referral_ledger rows `l` (already limited to what counts). Read with
+ * breakdownOf(row). Each part says how many entries and how many points.
+ */
+const PARTS = {
+  welcome: "l.kind = 'welcome'",
+  direct: "l.kind = 'referral' AND COALESCE(l.level, 1) = 1",
+  chain: "l.kind = 'referral' AND l.level > 1",
+  main: "l.kind = 'network'",
+  milestone: "l.kind = 'milestone'",
+  seva: "l.kind = 'seva'",
+  adjustment: "l.kind = 'adjustment'",
+};
+const BREAKDOWN_COLUMNS = Object.entries(PARTS)
+  .map(([key, when]) => `COALESCE(SUM(l.points) FILTER (WHERE ${when}), 0)::int AS ${key}_points, COUNT(*) FILTER (WHERE ${when})::int AS ${key}_count`)
+  .join(", ");
+
+/** { total, parts: { direct: { points, count }, ... } } from a row with BREAKDOWN_COLUMNS (missing row = all zero). */
+export function breakdownOf(row) {
+  const parts = Object.fromEntries(Object.keys(PARTS).map((key) => [key, { points: row?.[`${key}_points`] ?? 0, count: row?.[`${key}_count`] ?? 0 }]));
+  return { total: Object.values(parts).reduce((sum, p) => sum + p.points, 0), parts };
+}
+
+/** Adds several breakdowns together (the admin's totals). */
+function addBreakdowns(list) {
+  const parts = Object.fromEntries(Object.keys(PARTS).map((key) => [key, { points: 0, count: 0 }]));
+  for (const b of list) for (const key of Object.keys(PARTS)) {
+    parts[key].points += b.parts[key].points;
+    parts[key].count += b.parts[key].count;
+  }
+  return { total: Object.values(parts).reduce((sum, p) => sum + p.points, 0), parts };
+}
 
 /* ───────── Crediting ───────── */
 
@@ -145,14 +243,16 @@ export async function awardMilestones(userIds, rules) {
 export async function redeem(code, userId) {
   const rules = await readRules();
   const level1 = pointsAt(rules, 1);
+  const ownerId = await ownerIdOf(code);
+  if (!ownerId) return false;
   const [link] = await sql(
     `INSERT INTO referrals (referrer_id, referred_user_id, code, points, referred_points)
      SELECT o.id, n.id, $1::varchar, $3::int, $4::int FROM users o, users n
-      WHERE o.referral_code = $1::varchar AND o.deleted_at IS NULL AND o.is_blocked = FALSE
+      WHERE o.id = $5::uuid AND o.deleted_at IS NULL AND o.is_blocked = FALSE
         AND n.id = $2::uuid AND o.id <> n.id
      ON CONFLICT (referred_user_id) DO NOTHING
      RETURNING referrer_id, (SELECT full_name FROM users WHERE id = $2::uuid) AS name`,
-    [code, userId, level1, rules.joinerPoints],
+    [code, userId, level1, rules.joinerPoints, ownerId],
   );
   if (!link) return false;
 
@@ -167,6 +267,8 @@ export async function redeem(code, userId) {
       );
     }
     paid = await creditChain([userId], rules);
+    // after the chain: the main account earns only if it is not already in it
+    await creditMainAccount([userId], rules);
   } catch (error) {
     // before migration 059 the row in `referrals` is the whole record, as it always was
     if (!isMissingSchema(error)) throw error;
@@ -238,13 +340,22 @@ async function levelsOf(userId) {
 }
 
 async function balanceOf(userId) {
-  const rows = await sql(
-    `SELECT l.kind, COALESCE(SUM(l.points), 0)::int AS points FROM referral_ledger l WHERE l.user_id = $1 AND ${COUNTED} GROUP BY l.kind`,
-    [userId],
-  );
-  const byKind = Object.fromEntries(rows.map((r) => [r.kind, r.points]));
-  return { total: rows.reduce((sum, r) => sum + r.points, 0), byKind };
+  const [row] = await sql(`SELECT ${BREAKDOWN_COLUMNS} FROM referral_ledger l WHERE l.user_id = $1 AND ${COUNTED}`, [userId]);
+  const breakdown = breakdownOf(row);
+  const p = breakdown.parts;
+  const byKind = {
+    welcome: p.welcome.points,
+    referral: p.direct.points + p.chain.points,
+    network: p.main.points,
+    milestone: p.milestone.points,
+    seva: p.seva.points,
+    adjustment: p.adjustment.points,
+  };
+  return { total: breakdown.total, byKind, breakdown };
 }
+
+/** Everyone who joined without a code: they sit directly under the main account. */
+const UNREFERRED = `u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = u.id)`;
 
 async function milestonesFor(userId, size) {
   const rows = await sql(
@@ -275,8 +386,14 @@ export async function summaryFor(userId, { forAdmin = false } = {}) {
   const rules = await readRules();
   const invitedBy = base.invitedBy ? (forAdmin ? base.invitedBy : { joinedAt: base.invitedBy.joinedAt }) : null;
   try {
-    const [balance, levels] = await Promise.all([balanceOf(userId), levelsOf(userId)]);
-    const network = levels.reduce((sum, n) => sum + n, 0);
+    const [balance, levels, root] = await Promise.all([balanceOf(userId), levelsOf(userId), mainAccountId(rules)]);
+    const isMain = root === userId;
+    if (isMain) {
+      // everyone who joined without a code is directly under the main account
+      const [{ n }] = await sql(`SELECT COUNT(*)::int AS n FROM users u WHERE ${UNREFERRED} AND u.id <> $1`, [userId]);
+      levels[0] = (levels[0] ?? 0) + n;
+    }
+    const network = levels.reduce((sum, n) => sum + (n ?? 0), 0);
     const size = rules.milestoneBasis === "direct" ? levels[0] ?? 0 : network;
     // each direct referral's own network, for the cards
     const teams = await sql(
@@ -299,6 +416,10 @@ export async function summaryFor(userId, { forAdmin = false } = {}) {
       welcomeEarned: balance.byKind.welcome ?? 0,
       milestonePoints: balance.byKind.milestone ?? 0,
       adjustments: balance.byKind.adjustment ?? 0,
+      networkPoints: balance.byKind.network ?? 0,
+      sevaPoints: balance.byKind.seva ?? 0,
+      breakdown: balance.breakdown,
+      isMain,
       pointsPerReferral: pointsAt(rules, 1),
       welcomePoints: rules.joinerPoints,
       network,
@@ -330,22 +451,28 @@ export async function branch(parentId, rootId = null) {
     // not in their tree: answered as if it did not exist
     if (!inside) throw ApiError.notFound("Not found.");
   }
+  // under the main account: also everyone who joined without a code
+  const main = await mainAccountId(await readRules());
   const rows = await sql(
     `WITH RECURSIVE kids AS (
-       SELECT r.referred_user_id AS id, r.created_at FROM referrals r JOIN users u ON u.id = r.referred_user_id AND u.deleted_at IS NULL
+       SELECT r.referred_user_id AS id, r.created_at, TRUE AS via_code FROM referrals r JOIN users u ON u.id = r.referred_user_id AND u.deleted_at IS NULL
         WHERE r.referrer_id = $1
+       UNION ALL
+       SELECT u.id, u.created_at, FALSE FROM users u WHERE $1::uuid = $2::uuid AND u.id <> $1::uuid AND ${UNREFERRED}
      ),
      down(root, id, depth) AS (
        SELECT k.id, r.referred_user_id, 1 FROM kids k JOIN referrals r ON r.referrer_id = k.id
        UNION ALL
        SELECT d.root, r.referred_user_id, d.depth + 1 FROM down d JOIN referrals r ON r.referrer_id = d.id WHERE d.depth < ${DEPTH}
      )
-     SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, k.created_at AS joined_at,
+     SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.role, k.created_at AS joined_at, k.via_code,
             (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id AND d.depth = 1)::int AS direct,
-            (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id)::int AS network
+            (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id)::int AS network,
+            (SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED})::int AS points
        FROM kids k JOIN users u ON u.id = k.id
-      ORDER BY k.created_at`,
-    [parentId],
+      ORDER BY k.via_code DESC, network DESC, k.created_at
+      LIMIT 500`,
+    [parentId, main],
   );
   return rows.map((r) => ({
     id: r.id,
@@ -357,6 +484,9 @@ export async function branch(parentId, rootId = null) {
     joinedAt: r.joined_at,
     direct: r.direct,
     network: r.network,
+    points: r.points,
+    viaCode: r.via_code,
+    role: r.role,
   }));
 }
 
@@ -389,7 +519,7 @@ export async function ledgerOf(userId, { before = null, limit = 50, forAdmin = f
       counts,
       createdAt: l.created_at,
       // a member's own network only: a welcome row's "related" is themselves
-      relatedName: l.kind === "referral" ? l.related_name : null,
+      relatedName: l.kind === "referral" || l.kind === "network" ? l.related_name : null,
       milestone: l.milestone_name ?? null,
     };
     if (!forAdmin) return item;
@@ -413,6 +543,7 @@ export async function ledgerOf(userId, { before = null, limit = 50, forAdmin = f
 export async function overview() {
   const rules = await readRules();
   try {
+    const main = await mainAccountId(rules);
     const people = await sql(
       `WITH RECURSIVE down(owner, id, depth) AS (
          SELECT r.referrer_id, r.referred_user_id, 1 FROM referrals r
@@ -423,9 +554,9 @@ export async function overview() {
          SELECT d.owner, COUNT(*) FILTER (WHERE d.depth = 1)::int AS direct, COUNT(*)::int AS network
            FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL GROUP BY d.owner
        ),
-       bal AS (SELECT l.user_id, SUM(l.points)::int AS points FROM referral_ledger l WHERE ${COUNTED} GROUP BY l.user_id),
+       bal AS (SELECT l.user_id, SUM(l.points)::int AS points, ${BREAKDOWN_COLUMNS} FROM referral_ledger l WHERE ${COUNTED} GROUP BY l.user_id),
        won AS (SELECT a.user_id, MAX(m.level) AS level FROM referral_achievements a JOIN referral_milestones m ON m.id = a.milestone_id GROUP BY a.user_id)
-       SELECT u.id, u.full_name, u.email, u.mobile, u.avatar_url, u.referral_code,
+       SELECT u.id, u.full_name, u.email, u.mobile, u.avatar_url, u.referral_code, to_jsonb(bal) AS bal,
               COALESCE(bal.points, 0) AS points, COALESCE(size.direct, 0) AS direct, COALESCE(size.network, 0) AS network, won.level AS milestone,
               o.id AS invited_by_id, o.full_name AS invited_by_name
          FROM users u
@@ -455,10 +586,14 @@ export async function overview() {
       network: row.network,
       milestone: row.milestone ?? null,
       invitedBy: row.invited_by_id ? { id: row.invited_by_id, name: row.invited_by_name } : null,
+      breakdown: breakdownOf(row.bal),
+      isMain: row.id === main,
     }));
     return {
       ledger: true,
       rules,
+      mainAccount: main ? { id: main, name: list.find((p) => p.userId === main)?.name ?? null } : null,
+      breakdown: addBreakdowns(list.map((p) => p.breakdown)),
       pointsPerReferral: pointsAt(rules, 1),
       welcomePoints: rules.joinerPoints,
       totals: {
@@ -496,15 +631,46 @@ export async function adminDetail(userId) {
   return { ...summary, name: user.full_name, upline: upline.map((u) => ({ id: u.id, level: u.level, name: u.name, left: u.deleted })), entries: ledger };
 }
 
-/** The people at the top of the tree: they referred someone and were referred by no one. */
+/**
+ * The top of the whole tree: the main account, with everyone below it (everyone who joined without a code is directly under
+ * it). Before there is any admin, the people who referred someone and were referred by no one, as before.
+ */
 export async function roots() {
+  const main = await mainAccountId(await readRules());
+  if (main) {
+    const [row] = await sql(
+      `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.role, u.created_at,
+              ((SELECT COUNT(*) FROM referrals r JOIN users x ON x.id = r.referred_user_id AND x.deleted_at IS NULL WHERE r.referrer_id = u.id)
+                + (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = v.id)))::int AS direct,
+              (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL)::int AS network,
+              (SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED})::int AS points
+         FROM users u WHERE u.id = $1`,
+      [main],
+    );
+    return [
+      {
+        id: row.id,
+        name: row.full_name,
+        photoUrl: row.avatar_url ?? null,
+        location: row.location ?? null,
+        isMember: Boolean(row.is_member),
+        verified: Boolean(row.is_verified),
+        joinedAt: row.created_at,
+        direct: row.direct,
+        network: row.network,
+        points: row.points,
+        viaCode: false,
+        role: row.role,
+        isMain: true,
+      },
+    ];
+  }
   const rows = await sql(
     `SELECT DISTINCT u.id FROM referrals r JOIN users u ON u.id = r.referrer_id AND u.deleted_at IS NULL
       WHERE NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = r.referrer_id)`,
   );
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
-  // shown with the same counts as any branch
   const all = await sql(
     `WITH RECURSIVE down(root, id, depth) AS (
        SELECT r.referrer_id, r.referred_user_id, 1 FROM referrals r WHERE r.referrer_id = ANY($1::uuid[])
@@ -607,6 +773,7 @@ export async function saveMilestones(items, adminId) {
 export async function recalculate(adminId) {
   const rules = await readRules();
   const credited = await creditChain(null, rules);
+  const main = await creditMainAccount(null, rules);
   const awarded = await awardMilestones(null, rules);
   for (const row of credited) {
     await NotificationModel.notify(row.user_id, {
@@ -618,6 +785,69 @@ export async function recalculate(adminId) {
       dedupeKey: `referral:${row.related_user_id}:${row.level}`,
     }).catch(() => {});
   }
-  await audit(adminId, "referral.recalculate", null, { credited: credited.length, points: credited.reduce((s, r) => s + r.points, 0), milestones: awarded.length });
-  return { credited: credited.length, points: credited.reduce((s, r) => s + r.points, 0), milestones: awarded.length };
+  const all = [...credited, ...main];
+  const points = all.reduce((sum, r) => sum + r.points, 0);
+  await audit(adminId, "referral.recalculate", null, { credited: all.length, points, milestones: awarded.length, mainAccount: main.length });
+  return { credited: all.length, points, milestones: awarded.length, mainAccount: main.length };
+}
+
+/* ───────── Choosing one's own code ───────── */
+
+/** Codes nobody may choose: they could be mistaken for the organisation or for a test. */
+const RESERVED = /^(ADMIN|ADMINISTRATOR|SHYAMJAGAT|SHYAM|SHRISHYAM|SJADMIN|SUPPORT|HELP|OFFICIAL|TEST|NULL|UNDEFINED|REFERRAL|REFER)$/;
+/** How often a person may change their own code (the admin is not limited). */
+export const CODE_CHANGES = { max: 3, days: 30 };
+
+/**
+ * Whether `userId` may take `wanted` as their code. Returns { code, available, message }. Their own old codes may be taken
+ * back; anyone else's code, today's or old, may not.
+ */
+export async function checkCode(userId, wanted) {
+  const code = String(wanted ?? "").toUpperCase().replace(/[\s-]+/g, "");
+  const no = (message) => ({ code, available: false, message });
+  if (!/^[A-Z0-9]{6,12}$/.test(code)) return no("Use 6 to 12 letters and numbers (no spaces or symbols).");
+  if (!/[A-Z]/.test(code)) return no("Use at least one letter.");
+  if (RESERVED.test(code)) return no("This code is kept for Shyam Jagat. Please choose another.");
+  if (normaliseCode(code) !== code) return no("Use 6 to 12 letters and numbers.");
+  const [me] = await sql(`SELECT referral_code FROM users WHERE id = $1`, [userId]);
+  if (me?.referral_code === code) return no("This is already your code.");
+  const owner = await ownerIdOf(code);
+  if (owner && owner !== userId) return no("Someone already has this code. Please try another.");
+  return { code, available: true, message: "This code is free." };
+}
+
+/** Changes a person's referral code. Their old code keeps working for them. `adminId` set = done by the admin (no limit). */
+export async function changeCode(userId, wanted, { adminId = null } = {}) {
+  const check = await checkCode(userId, wanted);
+  if (!check.available) throw ApiError.badRequest(check.message, [{ field: "code", message: check.message }]);
+  if (!adminId) {
+    const [{ n }] = await sql(
+      `SELECT COUNT(*)::int AS n FROM referral_code_aliases WHERE user_id = $1 AND retired_at > NOW() - ($2 || ' days')::interval`,
+      [userId, String(CODE_CHANGES.days)],
+    );
+    if (n >= CODE_CHANGES.max) {
+      throw ApiError.badRequest(`You can change your code ${CODE_CHANGES.max} times in ${CODE_CHANGES.days} days. Please try again later.`, [
+        { field: "code", message: "Too many changes for now." },
+      ]);
+    }
+  }
+  const [me] = await sql(`SELECT referral_code FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId]);
+  if (!me) throw ApiError.notFound("This account was not found.");
+  try {
+    await sql.transaction([
+      // the old code stays theirs: links and QR codes already shared still work
+      ...(me.referral_code
+        ? [sql(`INSERT INTO referral_code_aliases (code, user_id) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING`, [me.referral_code, userId])]
+        : []),
+      // taking one of their own old codes back
+      sql(`DELETE FROM referral_code_aliases WHERE code = $1 AND user_id = $2`, [check.code, userId]),
+      sql(`UPDATE users SET referral_code = $1 WHERE id = $2`, [check.code, userId]),
+    ]);
+  } catch (error) {
+    if (error?.code === "23505") throw ApiError.conflict("Someone just took this code. Please try another.", [{ field: "code", message: "Taken." }]);
+    if (isMissingSchema(error)) throw ApiError.serviceUnavailable("The database needs its update first: run `npm run migrate` on the backend.");
+    throw error;
+  }
+  await audit(adminId ?? userId, "referral.code", userId, { from: me.referral_code, to: check.code, byAdmin: Boolean(adminId) });
+  return { code: check.code, previous: me.referral_code };
 }

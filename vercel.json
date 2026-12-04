@@ -1,11 +1,23 @@
 {
   "version": 2,
+  "regions": [
+    "cle1"
+  ],
   "builds": [
     {
       "src": "api/index.js",
       "use": "@vercel/node",
-      "config": { "includeFiles": ["src/**"] }
+      "config": {
+        "includeFiles": [
+          "src/**"
+        ]
+      }
     }
   ],
-  "routes": [{ "src": "/(.*)", "dest": "/api/index.js" }]
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "/api/index.js"
+    }
+  ]
 }

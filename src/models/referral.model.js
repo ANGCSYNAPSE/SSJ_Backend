@@ -29,9 +29,31 @@ const ACTIVE = "deleted_at IS NULL AND is_blocked = FALSE";
  */
 const REFERRED_BY = `FROM referrals r JOIN users u ON u.id = r.referred_user_id AND u.deleted_at IS NULL WHERE r.referrer_id = $1`;
 
+/**
+ * Whose code this is: today's code, or one they used before and changed (old links and QR codes keep working). Before
+ * migration 066 there are no old codes.
+ */
+export async function ownerIdOf(code) {
+  try {
+    const [row] = await sql(
+      `SELECT id FROM users WHERE referral_code = $1
+       UNION ALL SELECT user_id FROM referral_code_aliases WHERE code = $1
+       LIMIT 1`,
+      [code],
+    );
+    return row?.id ?? null;
+  } catch (error) {
+    if (!isMissingSchema(error)) throw error;
+    const [row] = await sql(`SELECT id FROM users WHERE referral_code = $1`, [code]);
+    return row?.id ?? null;
+  }
+}
+
 export const ReferralModel = {
   async findOwner(code) {
-    const [row] = await sql(`SELECT id, full_name, email, mobile FROM users WHERE referral_code = $1 AND ${ACTIVE}`, [code]);
+    const ownerId = await ownerIdOf(code);
+    if (!ownerId) return null;
+    const [row] = await sql(`SELECT id, full_name, email, mobile FROM users WHERE id = $1 AND ${ACTIVE}`, [ownerId]);
     // A volunteer-only account has no Refer & Earn, so its code does not work until the account opens fully.
     if (!row || (await isVolunteerOnly(row.id))) return null;
     return { id: row.id, fullName: row.full_name, email: row.email, mobile: row.mobile };
@@ -42,14 +64,16 @@ export const ReferralModel = {
    * counts only once. Returns true when points were given.
    */
   async redeem(code, userId) {
+    const ownerId = await ownerIdOf(code);
+    if (!ownerId) return false;
     const [row] = await sql(
       `INSERT INTO referrals (referrer_id, referred_user_id, code, points, referred_points)
        SELECT o.id, n.id, $1::varchar, $3::int, $4::int FROM users o, users n
-        WHERE o.referral_code = $1::varchar AND o.deleted_at IS NULL AND o.is_blocked = FALSE
+        WHERE o.id = $5::uuid AND o.deleted_at IS NULL AND o.is_blocked = FALSE
           AND n.id = $2::uuid AND o.id <> n.id
        ON CONFLICT (referred_user_id) DO NOTHING
        RETURNING referrer_id, points, referred_points, (SELECT full_name FROM users WHERE id = $2::uuid) AS name`,
-      [code, userId, REFERRAL_POINTS, WELCOME_POINTS],
+      [code, userId, REFERRAL_POINTS, WELCOME_POINTS, ownerId],
     );
     if (!row) return false;
     await NotificationModel.notify(row.referrer_id, {

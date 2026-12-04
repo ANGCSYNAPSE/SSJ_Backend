@@ -9,8 +9,14 @@ export const referralRulesSchema = z
     levelPoints: z.array(points).min(1, "Give at least the points for level 1.").max(50),
     deeperPoints: points,
     milestoneBasis: z.enum(["network", "direct"]),
+    // the main account at the top of the tree (an admin), and what it earns for every new person
+    rootUserId: z.string().uuid().nullable().optional(),
+    rootPoints: points.optional(),
   })
   .strict();
+
+/** A code a person chooses for themselves. */
+export const changeCodeSchema = z.object({ code: z.string().trim().min(1, "Enter a code.").max(20) }).strict();
 
 export const adjustPointsSchema = z
   .object({

@@ -6,7 +6,7 @@ import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
 import { UserModel } from "../models/user.model.js";
 import { ReferralModel, isMissingSchema, normaliseCode } from "../models/referral.model.js";
-import { redeem as redeemReferral } from "./referrals.service.js";
+import { redeem as redeemReferral, welcomeToNetwork } from "./referrals.service.js";
 import { RegistrationPaymentModel } from "../models/registrationPayment.model.js";
 import { NotificationModel } from "../models/notification.model.js";
 import { PAYMENT_APP, PAYMENT_PURPOSE, allowedPayment, feeState, getRegistrationFee } from "../config/plans.js";
@@ -18,7 +18,7 @@ import { sendSignupOtpEmail, sendVolunteerWelcomeEmail, sendWelcomeEmail } from 
 import { emailSignupReceipts } from "./receipt.service.js";
 import { sendSms, signupOtpText, smsConfigured } from "./sms.service.js";
 import { confirmPayment, createRazorpayOrder, verifyPaymentSignature } from "./razorpay.service.js";
-import { uploadBufferToCloudinary } from "./cloudinary.service.js";
+import { storeFile } from "./media.service.js";
 
 /**
  * Signup is: details (step 1) -> email code -> the rest of the details (step 2) -> payment of at least
@@ -467,12 +467,12 @@ export const SignupService = {
     if (!("avatar_url" in pending)) throw ApiError.serviceUnavailable("Photos cannot be added just yet. Please continue; you can add one from your profile.");
     let uploaded;
     try {
-      uploaded = await uploadBufferToCloudinary(file.buffer, { folder: "ssj/avatars", mimeType: file.mimetype });
+      uploaded = await storeFile(file.buffer, { folder: "ssj/avatars", mimeType: file.mimetype });
     } catch (error) {
       console.error("[signup] photo upload failed:", error.message);
       throw ApiError.badRequest("This picture could not be used. Please try another one.");
     }
-    const [saved] = await sql(`UPDATE pending_signups SET avatar_url = $2 WHERE id = $1 RETURNING *`, [pending.id, uploaded.secure_url]);
+    const [saved] = await sql(`UPDATE pending_signups SET avatar_url = $2 WHERE id = $1 RETURNING *`, [pending.id, uploaded.url]);
     await keepAlive(pending.id);
     return summary(saved, await feeOf(saved));
   },
@@ -595,6 +595,9 @@ export const SignupService = {
         console.error(`[referral] could not credit code ${pending.referral_code} for account ${result.user.id}:`, error.message),
       );
     }
+
+    // Every new account is somewhere under the main account at the top of the tree, which earns for it.
+    await welcomeToNetwork(result.user.id);
 
     // The photo chosen during signup becomes the account's photo.
     if (pending.avatar_url) {

@@ -44,3 +44,4 @@ Thumbs.db
 
 # Certificates
 *.pem
+.neon

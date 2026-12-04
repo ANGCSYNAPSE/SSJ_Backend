@@ -46,6 +46,22 @@ export const env = {
     maxMb: Number(process.env.MAX_UPLOAD_MB ?? 8),
   },
 
+  // Where uploads are stored: "cloudinary" (default) or "neon" (the branch's "uploads" bucket). See services/media.service.js.
+  // Vercel reserves the AWS_* names (and sets AWS_REGION to its own region), so on Vercel use the NEON_S3_* names;
+  // locally, the AWS_* values that `neon deploy` writes are read when the NEON_S3_* ones are not set.
+  media: {
+    store: (process.env.MEDIA_STORE ?? "cloudinary").toLowerCase(),
+    bucket: process.env.NEON_S3_BUCKET ?? "uploads",
+    // This API's own public address, used to build the address of each stored file.
+    publicBase: (process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 5000}`).replace(/\/+$/, ""),
+    s3: {
+      endpoint: process.env.NEON_S3_ENDPOINT ?? process.env.AWS_ENDPOINT_URL_S3,
+      region: process.env.NEON_S3_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+      accessKeyId: process.env.NEON_S3_ACCESS_KEY_ID ?? process.env.AWS_ACCESS_KEY_ID,
+      secretAccessKey: process.env.NEON_S3_SECRET_ACCESS_KEY ?? process.env.AWS_SECRET_ACCESS_KEY,
+    },
+  },
+
   cloudinary: {
     cloudName: process.env.CLOUDINARY_CLOUD_NAME,
     apiKey: process.env.CLOUDINARY_API_KEY,

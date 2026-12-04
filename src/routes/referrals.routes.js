@@ -13,6 +13,9 @@ import {
   adjust,
   adminDetail,
   branch,
+  changeCode,
+  checkCode,
+  CODE_CHANGES,
   ledgerOf,
   listMilestones,
   overview,
@@ -24,7 +27,7 @@ import {
   saveRules,
   summaryFor,
 } from "../services/referrals.service.js";
-import { adjustPointsSchema, milestonesSchema, referralRulesSchema, reverseEntrySchema } from "../validators/referrals.validator.js";
+import { adjustPointsSchema, changeCodeSchema, milestonesSchema, referralRulesSchema, reverseEntrySchema } from "../validators/referrals.validator.js";
 
 /**
  * Refer and earn: each person shares their code (or link); when someone registers with it, the owner and the new person
@@ -173,6 +176,32 @@ referralMeRouter.get(
   }),
 );
 
+/** Whether a code the person is typing is free (asked as they type, so on the looser availability limit). */
+referralMeRouter.get(
+  "/code-check",
+  requireAuth,
+  noVolunteerOnly,
+  availabilityLimiter,
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, { data: await checkCode(req.user.id, String(req.query.code ?? "")).catch(needsUpdate) });
+  }),
+);
+
+/** The person chooses their own code. The old one keeps working for them. */
+referralMeRouter.patch(
+  "/code",
+  requireAuth,
+  noVolunteerOnly,
+  validate(changeCodeSchema),
+  asyncHandler(async (req, res) => {
+    const result = await changeCode(req.user.id, req.validated.code);
+    sendSuccess(res, {
+      message: "Your referral code is changed. Your old code and links still work.",
+      data: { ...result, link: linkFor(result.code), limit: CODE_CHANGES },
+    });
+  }),
+);
+
 /** Mounted at /api/v1/referrals. Public: the signup form checks a typed code here. */
 export const referralsRouter = Router();
 
@@ -269,6 +298,16 @@ adminReferralsRouter.post(
   asyncHandler(async (req, res) => {
     const row = await adjust(needId(req.params.userId), req.validated.points, req.validated.reason, req.user.id).catch(needsUpdate);
     sendSuccess(res, { status: 201, message: "Points adjusted.", data: row });
+  }),
+);
+
+/** The admin changes someone's code (no limit). */
+adminReferralsRouter.patch(
+  "/:userId/code",
+  validate(changeCodeSchema),
+  asyncHandler(async (req, res) => {
+    const result = await changeCode(needId(req.params.userId), req.validated.code, { adminId: req.user.id });
+    sendSuccess(res, { message: `Code changed to ${result.code}. The old code still works.`, data: { ...result, link: linkFor(result.code) } });
   }),
 );
 
