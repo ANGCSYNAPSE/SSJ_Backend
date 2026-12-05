@@ -7,7 +7,7 @@ Written 3 December 2026.
 | Item | Detail |
 | --- | --- |
 | Neon project | `shy-shape-62448438`, branch `production`, region **AWS US East 2 (Ohio)** |
-| Live database | Postgres 18; migrations up to 065 applied (59 tables). It has no people or content yet. **Migrations 066, 067 and 068** still have to run, in that order: 066 (site settings, choosing your own referral code, sign out everywhere), 067 (points wallet: welcome and referral bonuses, master account share, spending points on payments), 068 (member upgrades: National … Village member levels and their prices). See step 4. |
+| Live database | Postgres 18; migrations up to 065 applied (59 tables). It has no people or content yet. **Migrations 066, 067, 068 and 069** still have to run, in that order: 066 (site settings, choosing your own referral code, sign out everywhere), 067 (points wallet: welcome and referral bonuses, master account share, spending points on payments), 068 (member upgrades: National … Village member levels and their prices), 069 (all 787 districts of India under their states in the National team). See step 4. |
 | Live storage | Private bucket `uploads` (Neon Object Storage) |
 | Connection details | `SSJ_Backend/.env.production.local`. It is git-ignored: never commit it or paste it into chat. |
 | Code | Uploads can go to Cloudinary (default) or the Neon bucket (`MEDIA_STORE=neon`). Files in the bucket are served at `/api/v1/media/...`. `vercel.json` runs the API in **Cleveland (`cle1`)**, next to the database. |
