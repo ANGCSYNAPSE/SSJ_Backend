@@ -73,6 +73,21 @@ export function permissionFor(method, path, body = {}) {
     case "referrals":
       return need("referrals.manage");
 
+    case "rewards":
+      // the points wallet: reports for whoever handles rewards or payments; its settings with the referral rules; giving
+      // points back with refunds
+      if (read) return need("referrals.manage", "payments.record", "payments.refund");
+      if (/^\/rewards\/restore$/.test(p)) return need("payments.refund");
+      return need("referrals.manage");
+
+    case "upgrades":
+      // member upgrades: seen by whoever approves people or handles money; the levels and prices with the team structure;
+      // recording an offline fee with payments; approving and declining (which gives the money and points back) by approvers
+      if (read) return need("teams.approve", "teams.structure", "payments.record", "payments.refund");
+      if (/^\/upgrades\/levels$/.test(p)) return need("teams.structure");
+      if (/\/record-payment$/.test(p)) return need("payments.record");
+      return need("teams.approve");
+
     case "teams":
       // the bodies and designations are read by the messages page too
       if (read) return need(...of("teams."), "payments.record", "payments.refund", "notifications.send");

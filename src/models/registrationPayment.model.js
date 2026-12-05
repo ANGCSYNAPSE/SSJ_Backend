@@ -1,6 +1,7 @@
 import { sql } from "../config/database.js";
 import { createSqlRepository, rowToEntity } from "../db/sqlRepository.js";
 import { getRegistrationFee } from "../config/plans.js";
+import { confirm as confirmPoints, release as releasePoints } from "../services/wallet.service.js";
 
 const repo = createSqlRepository("registration_payments");
 
@@ -23,7 +24,10 @@ export const RegistrationPaymentModel = {
     return { paid: rows[0].paid, lastPaidAt: rows[0].last_paid_at, lastReceipt: rows[0].last_receipt };
   },
 
-  /** Marks an order paid (idempotent: an already-paid order keeps its first paid_at). */
+  /**
+   * Marks an order paid (idempotent: an already-paid order keeps its first paid_at). Points held for it are now spent:
+   * only here, once the money is in, are they taken for good.
+   */
   async markPaid(orderId, paymentId) {
     const rows = await sql(
       `UPDATE registration_payments
@@ -31,7 +35,9 @@ export const RegistrationPaymentModel = {
        WHERE razorpay_order_id = $1 RETURNING *`,
       [orderId, paymentId ?? null],
     );
-    return rowToEntity(rows[0]);
+    const row = rowToEntity(rows[0]);
+    if (row && Number(row.pointsRedeemed ?? 0) > 0) await confirmPoints("registration", orderId);
+    return row;
   },
 
   /**
@@ -95,7 +101,10 @@ export const RegistrationPaymentModel = {
        WHERE razorpay_order_id = $1 AND status <> 'paid' RETURNING *`,
       [orderId, paymentId ?? null, reason ?? null],
     );
-    return rowToEntity(rows[0]);
+    const row = rowToEntity(rows[0]);
+    // the payment did not go through: points held for it are free again (never once it is paid)
+    if (row && Number(row.pointsRedeemed ?? 0) > 0) await releasePoints("registration", orderId);
+    return row;
   },
 
   /**

@@ -1,7 +1,7 @@
 import { sql } from "../config/database.js";
 import { ApiError } from "../utils/ApiError.js";
 import { NotificationModel } from "../models/notification.model.js";
-import { ReferralModel, REFERRAL_POINTS, WELCOME_POINTS, isMissingSchema, normaliseCode, ownerIdOf } from "../models/referral.model.js";
+import { ReferralModel, REFERRAL_POINTS, isMissingSchema, normaliseCode, ownerIdOf } from "../models/referral.model.js";
 
 /**
  * The referral network (migration 059). Each person has one referrer (the `referrals` table), so the people above someone form
@@ -15,19 +15,50 @@ const RULES_KEY = "referral_rules";
 const DEPTH = 10000;
 
 /**
- * rootUserId: the main account (Shyam Jagat's own). It sits at the top of the whole tree: everyone who joined without a code
- * is placed directly under it, so every person is somewhere below it. null = the first full admin.
- * rootPoints: what the main account earns for every new person anywhere in the tree (unless it already earns for that
- * person as an ordinary referrer).
+ * welcomePoints: every new account, with or without a code.
+ * referralBonusPoints: added on top for joining with someone's code (so a referred person gets 50 + 50 = 100).
+ * levelPoints: what each level above a new person earns; [50] = only the direct referrer (the code's owner) earns.
+ * rootUserId: the main (master) account, Shyam Jagat's own. It sits at the top of the whole tree: everyone who joined without
+ * a code is placed directly under it, so every person is somewhere below it. null = the first full admin.
+ * masterPercent: the main account's platform reward for every registration anywhere in the tree, as a percentage of the
+ * direct referral reward (10% of 50 = 5 points). It is paid whatever the depth, and also when the main account's own code
+ * was used (then it earns this instead of the ordinary referral reward).
+ * codeOffers: the "offer" numbers a member may put at the end of their code (at most 3, e.g. [100, 300]). Whoever joins with
+ * ROHIT300 gets 300 points as their referral bonus instead of referralBonusPoints, and the main account gets masterPercent of
+ * those 300 (instead of masterPercent of the direct reward). A code may end in a number only if it is one of these.
  */
 export const DEFAULT_RULES = {
-  joinerPoints: WELCOME_POINTS,
-  levelPoints: [REFERRAL_POINTS, 10],
+  welcomePoints: 50,
+  referralBonusPoints: 50,
+  levelPoints: [REFERRAL_POINTS],
   deeperPoints: 0,
   milestoneBasis: "network",
   rootUserId: null,
-  rootPoints: 10,
+  masterPercent: 10,
+  codeOffers: [100, 300],
 };
+
+/** The admin's offer numbers, cleaned: whole, positive, different, smallest first, at most 3. */
+const cleanOffers = (list) =>
+  Array.isArray(list) ? [...new Set(list.map((n) => Math.floor(Number(n))).filter((n) => Number.isInteger(n) && n > 0 && n <= 100000))].sort((a, b) => a - b).slice(0, 3) : null;
+
+/** The number at the end of a code (ROHIT300 -> 300), or null. Only a number after at least two letters counts. */
+export const trailingNumber = (code) => {
+  const m = /^(?=(?:.*[A-Z]){2})[A-Z0-9]*[A-Z]([0-9]+)$/.exec(String(code ?? "").toUpperCase());
+  return m && !m[1].startsWith("0") ? Number(m[1]) : null;
+};
+
+/** The offer a code carries while the admin runs it: ROHIT300 -> 300 when 300 is one of the offers; otherwise null. */
+export const offerOf = (code, rules) => {
+  const n = trailingNumber(code);
+  return n !== null && (rules.codeOffers ?? []).includes(n) ? n : null;
+};
+
+/** The main account's share of an offer: masterPercent of the offer's points, rounded. */
+export const masterShareOf = (rules, offer) => Math.round((offer * rules.masterPercent) / 100);
+
+/** The main account's points for one registration: masterPercent of the direct referral reward, rounded. */
+export const masterPointsOf = (rules) => Math.round(((rules.levelPoints[0] ?? 0) * rules.masterPercent) / 100);
 
 /** Points a referral pays at `level` (1 = the code's owner). */
 export const pointsAt = (rules, level) => (level <= rules.levelPoints.length ? rules.levelPoints[level - 1] ?? 0 : rules.deeperPoints);
@@ -35,14 +66,20 @@ export const pointsAt = (rules, level) => (level <= rules.levelPoints.length ? r
 export async function readRules() {
   const [row] = await sql(`SELECT value FROM app_settings WHERE key = $1`, [RULES_KEY]).catch(() => []);
   const value = row?.value ?? {};
-  return {
-    joinerPoints: Number.isInteger(value.joinerPoints) ? value.joinerPoints : DEFAULT_RULES.joinerPoints,
-    levelPoints: Array.isArray(value.levelPoints) ? value.levelPoints.map((n) => Number(n) || 0) : DEFAULT_RULES.levelPoints,
-    deeperPoints: Number.isInteger(value.deeperPoints) ? value.deeperPoints : DEFAULT_RULES.deeperPoints,
+  const int = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
+  const percent = Number(value.masterPercent);
+  const rules = {
+    welcomePoints: int(value.welcomePoints, DEFAULT_RULES.welcomePoints),
+    referralBonusPoints: int(value.referralBonusPoints, DEFAULT_RULES.referralBonusPoints),
+    levelPoints: Array.isArray(value.levelPoints) && value.levelPoints.length ? value.levelPoints.map((n) => Math.max(0, Number(n) || 0)) : DEFAULT_RULES.levelPoints,
+    deeperPoints: int(value.deeperPoints, DEFAULT_RULES.deeperPoints),
     milestoneBasis: value.milestoneBasis === "direct" ? "direct" : "network",
     rootUserId: typeof value.rootUserId === "string" && value.rootUserId ? value.rootUserId : null,
-    rootPoints: Number.isInteger(value.rootPoints) ? value.rootPoints : DEFAULT_RULES.rootPoints,
+    masterPercent: Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : DEFAULT_RULES.masterPercent,
+    codeOffers: cleanOffers(value.codeOffers) ?? DEFAULT_RULES.codeOffers,
   };
+  // worked out, for the pages that show them: what a referred person gets in all, and what the main account gets each time
+  return { ...rules, joinerPoints: rules.welcomePoints + rules.referralBonusPoints, rootPoints: masterPointsOf(rules) };
 }
 
 /**
@@ -63,39 +100,76 @@ export async function mainAccountId(rules) {
 }
 
 /**
- * The main account earns `rootPoints` for each new person (newUserIds null = everyone, for "credit earlier referrals"), unless
- * it already earned for that person as their referrer or higher up. Pays nothing twice.
+ * The main account's platform reward (masterPercent of the direct referral reward) for each new person, at any depth, with or
+ * without a code (newUserIds null = everyone, for "credit earlier registrations"). One row per person ("network:<id>"), so
+ * it never pays twice.
  */
-export async function creditMainAccount(newUserIds, rules) {
-  if (!(rules.rootPoints > 0)) return [];
+export async function creditMainAccount(newUserIds, rules, offer = null) {
+  // joined with an offer code: masterPercent of the offer's points instead of masterPercent of the direct reward
+  const points = offer ? masterShareOf(rules, offer) : masterPointsOf(rules);
+  if (!(points > 0)) return [];
   const root = await mainAccountId(rules);
   if (!root) return [];
   return sql(
     `INSERT INTO referral_ledger (user_id, kind, points, related_user_id, source_user_id, reason, credit_key)
      SELECT $1::uuid, 'network', $2::int, n.id, (SELECT r.referrer_id FROM referrals r WHERE r.referred_user_id = n.id),
-            'Joined Shyam Jagat (main account)', 'network:' || n.id
+            CASE WHEN $4::int IS NULL THEN 'Platform reward: a new registration'
+                 ELSE 'Platform reward: a new registration with a ' || $4::int || '-point offer code' END, 'network:' || n.id
        FROM users n
       WHERE n.deleted_at IS NULL AND n.id <> $1::uuid AND ($3::uuid[] IS NULL OR n.id = ANY($3::uuid[]))
-        AND NOT EXISTS (SELECT 1 FROM referral_ledger x WHERE x.user_id = $1::uuid AND x.related_user_id = n.id AND x.kind = 'referral')
      ON CONFLICT (credit_key) DO NOTHING
      RETURNING user_id, points, related_user_id`,
-    [root, rules.rootPoints, newUserIds],
+    [root, points, newUserIds, offer],
   );
 }
 
 /**
- * A new account now exists (with or without a code): the main account earns for it. Called after every way an account is
- * made; a failure never stops the account.
+ * The welcome bonus for new accounts (newUserIds null = everyone still missing it). One row per person ("welcome:<id>").
+ * The main account itself is not welcomed: it is the platform.
+ */
+export async function creditWelcome(newUserIds, rules) {
+  if (!(rules.welcomePoints > 0)) return [];
+  const root = await mainAccountId(rules);
+  return sql(
+    `INSERT INTO referral_ledger (user_id, kind, points, related_user_id, source_user_id, reason, credit_key)
+     SELECT n.id, 'welcome', $1::int, n.id, (SELECT r.referrer_id FROM referrals r WHERE r.referred_user_id = n.id),
+            'Welcome bonus for joining Shyam Jagat', 'welcome:' || n.id
+       FROM users n
+      WHERE n.deleted_at IS NULL AND n.is_blocked = FALSE AND n.id IS DISTINCT FROM $2::uuid
+        AND ($3::uuid[] IS NULL OR n.id = ANY($3::uuid[]))
+     ON CONFLICT (credit_key) DO NOTHING
+     RETURNING user_id, points`,
+    [rules.welcomePoints, root, newUserIds],
+  );
+}
+
+/**
+ * A new account now exists (with or without a code): its welcome bonus, and the main account's platform reward. Called after
+ * every way an account is made (after the code, if any, was used); a failure never stops the account.
  */
 export async function welcomeToNetwork(userId) {
   try {
-    await creditMainAccount([userId], await readRules());
+    const rules = await readRules();
+    const [welcomed] = await creditWelcome([userId], rules);
+    await creditMainAccount([userId], rules);
+    if (welcomed) {
+      await NotificationModel.notify(userId, {
+        kind: "success",
+        category: "system",
+        title: `Welcome! You earned ${welcomed.points} points`,
+        message: "Your points are in your wallet. Use them for a discount on seva and other services. Jai Shri Shyam!",
+        link: "/profile#points",
+        dedupeKey: `welcome:${userId}`,
+      }).catch(() => {});
+    }
   } catch (error) {
-    if (!isMissingSchema(error)) console.error("[referral] main account:", error.message);
+    if (!isMissingSchema(error)) console.error("[referral] welcome:", error.message);
   }
 }
 
 export async function saveRules(rules, adminId) {
+  // an older admin panel does not send the offers: keep the ones already set
+  if (!Array.isArray(rules.codeOffers)) rules = { ...rules, codeOffers: (await readRules()).codeOffers };
   await sql(
     `INSERT INTO app_settings (key, value, updated_by, updated_at) VALUES ($1, $2::jsonb, $3, NOW())
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
@@ -117,7 +191,7 @@ async function audit(actorId, action, entityId, detail) {
 }
 
 /** Rows that count towards a balance: a referral stops counting if the person who joined has left. */
-const COUNTED = `l.status = 'credited' AND (l.kind NOT IN ('referral', 'network') OR NOT EXISTS (SELECT 1 FROM users n WHERE n.id = l.related_user_id AND n.deleted_at IS NOT NULL))`;
+export const COUNTED = `l.status = 'credited' AND (l.kind NOT IN ('referral', 'network') OR NOT EXISTS (SELECT 1 FROM users n WHERE n.id = l.related_user_id AND n.deleted_at IS NOT NULL))`;
 
 /**
  * Where points came from, as SUM/COUNT columns over referral_ledger rows `l` (already limited to what counts). Read with
@@ -125,12 +199,16 @@ const COUNTED = `l.status = 'credited' AND (l.kind NOT IN ('referral', 'network'
  */
 const PARTS = {
   welcome: "l.kind = 'welcome'",
+  bonus: "l.kind = 'bonus'",
   direct: "l.kind = 'referral' AND COALESCE(l.level, 1) = 1",
   chain: "l.kind = 'referral' AND l.level > 1",
   main: "l.kind = 'network'",
   milestone: "l.kind = 'milestone'",
   seva: "l.kind = 'seva'",
+  promotion: "l.kind = 'promotion'",
   adjustment: "l.kind = 'adjustment'",
+  redeemed: "l.kind = 'redemption'",
+  refund: "l.kind = 'refund'",
 };
 const BREAKDOWN_COLUMNS = Object.entries(PARTS)
   .map(([key, when]) => `COALESCE(SUM(l.points) FILTER (WHERE ${when}), 0)::int AS ${key}_points, COUNT(*) FILTER (WHERE ${when})::int AS ${key}_count`)
@@ -159,6 +237,8 @@ function addBreakdowns(list) {
  * referral ever made, which only fills in what is missing (the admin's "credit earlier referrals"). Returns the rows added.
  */
 export async function creditChain(newUserIds, rules) {
+  // the main account earns its platform reward instead (creditMainAccount), never an ordinary referral reward
+  const root = await mainAccountId(rules);
   return sql(
     `WITH RECURSIVE up(new_id, user_id, level) AS (
        SELECT r.referred_user_id, r.referrer_id, 1 FROM referrals r WHERE $1::uuid[] IS NULL OR r.referred_user_id = ANY($1::uuid[])
@@ -169,7 +249,7 @@ export async function creditChain(newUserIds, rules) {
        SELECT up.new_id, up.user_id, up.level,
               CASE WHEN up.level <= jsonb_array_length($2::jsonb) THEN ($2::jsonb ->> (up.level - 1))::int ELSE $3::int END AS points
          FROM up
-         JOIN users u ON u.id = up.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE
+         JOIN users u ON u.id = up.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.id IS DISTINCT FROM $4::uuid
          JOIN users n ON n.id = up.new_id AND n.deleted_at IS NULL
      )
      INSERT INTO referral_ledger (user_id, kind, level, points, related_user_id, source_user_id, reason, credit_key)
@@ -180,7 +260,7 @@ export async function creditChain(newUserIds, rules) {
       WHERE p.points > 0
      ON CONFLICT (credit_key) DO NOTHING
      RETURNING user_id, level, points, related_user_id`,
-    [newUserIds, JSON.stringify(rules.levelPoints), rules.deeperPoints],
+    [newUserIds, JSON.stringify(rules.levelPoints), rules.deeperPoints, root],
   );
 }
 
@@ -242,9 +322,13 @@ export async function awardMilestones(userIds, rules) {
  */
 export async function redeem(code, userId) {
   const rules = await readRules();
-  const level1 = pointsAt(rules, 1);
   const ownerId = await ownerIdOf(code);
   if (!ownerId) return false;
+  // the main account's own code: it earns its platform reward, not the referral reward
+  const level1 = ownerId === (await mainAccountId(rules)) ? 0 : pointsAt(rules, 1);
+  // ROHIT300 while 300 is one of the admin's offers: the new person's referral bonus is 300 instead of the usual
+  const offer = offerOf(normaliseCode(code) ?? code, rules);
+  const bonus = offer ?? rules.referralBonusPoints;
   const [link] = await sql(
     `INSERT INTO referrals (referrer_id, referred_user_id, code, points, referred_points)
      SELECT o.id, n.id, $1::varchar, $3::int, $4::int FROM users o, users n
@@ -252,23 +336,24 @@ export async function redeem(code, userId) {
         AND n.id = $2::uuid AND o.id <> n.id
      ON CONFLICT (referred_user_id) DO NOTHING
      RETURNING referrer_id, (SELECT full_name FROM users WHERE id = $2::uuid) AS name`,
-    [code, userId, level1, rules.joinerPoints, ownerId],
+    [code, userId, level1, rules.welcomePoints + bonus, ownerId],
   );
   if (!link) return false;
 
   let paid = [];
   try {
-    if (rules.joinerPoints > 0) {
+    await creditWelcome([userId], rules);
+    if (bonus > 0) {
       await sql(
         `INSERT INTO referral_ledger (user_id, kind, points, related_user_id, source_user_id, reason, credit_key)
-         VALUES ($1::uuid, 'welcome', $2::int, $1::uuid, $3::uuid, 'Welcome points for joining with a referral code', 'welcome:' || $1::text)
+         VALUES ($1::uuid, 'bonus', $2::int, $1::uuid, $3::uuid, $4::text, 'bonus:' || $1::text)
          ON CONFLICT (credit_key) DO NOTHING`,
-        [userId, rules.joinerPoints, link.referrer_id],
+        [userId, bonus, link.referrer_id, offer ? `Offer bonus for joining with code ${code} (${offer} points)` : "Referral bonus for joining with a referral code"],
       );
     }
     paid = await creditChain([userId], rules);
     // after the chain: the main account earns only if it is not already in it
-    await creditMainAccount([userId], rules);
+    await creditMainAccount([userId], rules, offer);
   } catch (error) {
     // before migration 059 the row in `referrals` is the whole record, as it always was
     if (!isMissingSchema(error)) throw error;
@@ -289,13 +374,13 @@ export async function redeem(code, userId) {
       dedupeKey: `referral:${userId}:${row.level}`,
     });
   }
-  if (rules.joinerPoints > 0) {
+  if (rules.welcomePoints + bonus > 0) {
     await NotificationModel.notify(userId, {
       kind: "success",
       category: "system",
-      title: `Welcome! You earned ${rules.joinerPoints} points`,
-      message: "You joined Shyam Jagat with a referral code. Share your own code to earn more. Jai Shri Shyam!",
-      link: "/profile#referrals",
+      title: `Welcome! You earned ${rules.welcomePoints + bonus} points`,
+      message: `${rules.welcomePoints} welcome points and ${bonus} for joining with ${offer ? `the offer code ${code}` : "a referral code"}. Use them for a discount on seva, or share your own code to earn more. Jai Shri Shyam!`,
+      link: "/profile#points",
       dedupeKey: `referral-welcome:${userId}`,
     });
   }
@@ -350,6 +435,10 @@ async function balanceOf(userId) {
     milestone: p.milestone.points,
     seva: p.seva.points,
     adjustment: p.adjustment.points,
+    bonus: p.bonus.points,
+    promotion: p.promotion.points,
+    redeemed: p.redeemed.points,
+    refund: p.refund.points,
   };
   return { total: breakdown.total, byKind, breakdown };
 }
@@ -420,6 +509,8 @@ export async function summaryFor(userId, { forAdmin = false } = {}) {
       sevaPoints: balance.byKind.seva ?? 0,
       breakdown: balance.breakdown,
       isMain,
+      // the offer their code carries now (ROHIT300 -> 300), shown on their code card
+      codeOffer: offerOf(base.code, rules),
       pointsPerReferral: pointsAt(rules, 1),
       welcomePoints: rules.joinerPoints,
       network,
@@ -521,6 +612,11 @@ export async function ledgerOf(userId, { before = null, limit = 50, forAdmin = f
       // a member's own network only: a welcome row's "related" is themselves
       relatedName: l.kind === "referral" || l.kind === "network" ? l.related_name : null,
       milestone: l.milestone_name ?? null,
+      // a spend or a refund of points: which payment, and what the points were worth on it
+      orderService: l.order_service ?? null,
+      orderId: l.order_id ?? null,
+      discountRupees: l.discount_rupees == null ? null : Number(l.discount_rupees),
+      expiresAt: l.expires_at ?? null,
     };
     if (!forAdmin) return item;
     return {
@@ -697,15 +793,16 @@ export async function roots() {
 }
 
 /** Adds or takes away points by hand. Always with a reason; always on the record. */
-export async function adjust(userId, points, reason, adminId) {
+export async function adjust(userId, points, reason, adminId, kind = "adjustment") {
   const [user] = await sql(`SELECT id, full_name FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId]);
   if (!user) throw ApiError.notFound("This account was not found.");
+  const promotion = kind === "promotion";
   const [row] = await sql(
     `INSERT INTO referral_ledger (user_id, kind, points, reason, credit_key, admin_id)
-     VALUES ($1, 'adjustment', $2, $3, 'adjust:' || gen_random_uuid(), $4) RETURNING *`,
-    [userId, points, reason, adminId],
+     VALUES ($1, $5, $2, $3, $6 || gen_random_uuid(), $4) RETURNING *`,
+    [userId, points, reason, adminId, promotion ? "promotion" : "adjustment", promotion ? "promo:" : "adjust:"],
   );
-  await audit(adminId, "referral.adjust", userId, { points, reason, entry: row.id });
+  await audit(adminId, promotion ? "points.promotion" : "referral.adjust", userId, { points, reason, entry: row.id });
   await NotificationModel.notify(userId, {
     kind: points > 0 ? "success" : "info",
     category: "system",
@@ -721,10 +818,10 @@ export async function adjust(userId, points, reason, adminId) {
 export async function reverse(entryId, reason, adminId) {
   const [row] = await sql(
     `UPDATE referral_ledger SET status = 'reversed', reversed_by = $2, reversed_at = NOW(), reversed_reason = $3
-      WHERE id = $1 AND status = 'credited' RETURNING *`,
+      WHERE id = $1 AND status = 'credited' AND kind NOT IN ('redemption', 'refund') RETURNING *`,
     [entryId, adminId, reason],
   );
-  if (!row) throw ApiError.notFound("This entry was not found, or is already reversed.");
+  if (!row) throw ApiError.notFound("This entry was not found, is already reversed, or is a spend or refund of points (those follow their payment).");
   await audit(adminId, "referral.reverse", row.user_id, { entry: row.id, points: row.points, reason });
   return row;
 }
@@ -773,6 +870,7 @@ export async function saveMilestones(items, adminId) {
 export async function recalculate(adminId) {
   const rules = await readRules();
   const credited = await creditChain(null, rules);
+  const welcomed = await creditWelcome(null, rules);
   const main = await creditMainAccount(null, rules);
   const awarded = await awardMilestones(null, rules);
   for (const row of credited) {
@@ -785,10 +883,10 @@ export async function recalculate(adminId) {
       dedupeKey: `referral:${row.related_user_id}:${row.level}`,
     }).catch(() => {});
   }
-  const all = [...credited, ...main];
+  const all = [...credited, ...welcomed, ...main];
   const points = all.reduce((sum, r) => sum + r.points, 0);
-  await audit(adminId, "referral.recalculate", null, { credited: all.length, points, milestones: awarded.length, mainAccount: main.length });
-  return { credited: all.length, points, milestones: awarded.length, mainAccount: main.length };
+  await audit(adminId, "referral.recalculate", null, { credited: all.length, points, milestones: awarded.length, mainAccount: main.length, welcomed: welcomed.length });
+  return { credited: all.length, points, milestones: awarded.length, mainAccount: main.length, welcomed: welcomed.length };
 }
 
 /* ───────── Choosing one's own code ───────── */
@@ -805,15 +903,32 @@ export const CODE_CHANGES = { max: 3, days: 30 };
 export async function checkCode(userId, wanted) {
   const code = String(wanted ?? "").toUpperCase().replace(/[\s-]+/g, "");
   const no = (message) => ({ code, available: false, message });
-  if (!/^[A-Z0-9]{6,12}$/.test(code)) return no("Use 6 to 12 letters and numbers (no spaces or symbols).");
+  if (!/^[A-Z0-9]{5,12}$/.test(code)) return no("Use 5 to 12 letters and numbers (no spaces or symbols).");
   if (!/[A-Z]/.test(code)) return no("Use at least one letter.");
   if (RESERVED.test(code)) return no("This code is kept for Shyam Jagat. Please choose another.");
-  if (normaliseCode(code) !== code) return no("Use 6 to 12 letters and numbers.");
+  if (normaliseCode(code) !== code) return no("Use 5 to 12 letters and numbers.");
   const [me] = await sql(`SELECT referral_code FROM users WHERE id = $1`, [userId]);
   if (me?.referral_code === code) return no("This is already your code.");
   const owner = await ownerIdOf(code);
   if (owner && owner !== userId) return no("Someone already has this code. Please try another.");
-  return { code, available: true, message: "This code is free." };
+  // a number at the end promises points to whoever joins, so it must be one of the admin's offers (an own old code is fine)
+  const rules = await readRules();
+  const ending = /[0-9]+$/.exec(code)?.[0];
+  const offer = offerOf(code, rules);
+  if (ending && !offer && owner !== userId) {
+    const list = rules.codeOffers.join(" or ");
+    return no(
+      list
+        ? `A code can end in a number only when it is an offer: ${list} (for example ${code.replace(/[0-9]+$/, "")}${rules.codeOffers[0]}).`
+        : "A code cannot end in a number just now. Put the number somewhere else, or leave it out.",
+    );
+  }
+  return {
+    code,
+    available: true,
+    offer,
+    message: offer ? `This code is free. Whoever joins with it gets ${offer} points.` : "This code is free.",
+  };
 }
 
 /** Changes a person's referral code. Their old code keeps working for them. `adminId` set = done by the admin (no limit). */

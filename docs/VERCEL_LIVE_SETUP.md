@@ -7,7 +7,7 @@ Written 3 December 2026.
 | Item | Detail |
 | --- | --- |
 | Neon project | `shy-shape-62448438`, branch `production`, region **AWS US East 2 (Ohio)** |
-| Live database | Postgres 18; migrations up to 065 applied (59 tables). It has no people or content yet. **Migration 066** (site settings, choosing your own referral code, sign out everywhere) still has to run: see step 4. |
+| Live database | Postgres 18; migrations up to 065 applied (59 tables). It has no people or content yet. **Migrations 066, 067 and 068** still have to run, in that order: 066 (site settings, choosing your own referral code, sign out everywhere), 067 (points wallet: welcome and referral bonuses, master account share, spending points on payments), 068 (member upgrades: National … Village member levels and their prices). See step 4. |
 | Live storage | Private bucket `uploads` (Neon Object Storage) |
 | Connection details | `SSJ_Backend/.env.production.local`. It is git-ignored: never commit it or paste it into chat. |
 | Code | Uploads can go to Cloudinary (default) or the Neon bucket (`MEDIA_STORE=neon`). Files in the bucket are served at `/api/v1/media/...`. `vercel.json` runs the API in **Cleveland (`cle1`)**, next to the database. |
@@ -54,14 +54,19 @@ address changes, update `NEXT_PUBLIC_API_URL` (website) and `VITE_API_BASE_URL` 
 ## 4. Redeploy and check
 
 1. Run the new migrations on the live database **before** the new code goes live: `npm run migrate` with
-   `DATABASE_URL` set to the live database (migration 066 adds `users.tokens_valid_after` and the
-   `referral_code_aliases` table). Do the same on any other database the code runs against.
+   `DATABASE_URL` set to the live database. Migration 066 adds `users.tokens_valid_after` and the
+   `referral_code_aliases` table; 067 adds the points columns on seva and registration payments, the new point kinds and
+   the `points_redemption` setting, and switches the referral rules to "direct referrer only"; 068 adds
+   `users.member_level` and the `member_upgrades` table and the starting member levels. All three can be run again
+   safely. Do the same on any other database the code runs against.
 2. Backend project → **Deployments** → latest → **Redeploy**. Variable and region changes apply only to new deployments.
    Redeploy the website and the admin panel too, so all three run the same version.
 3. Open `https://<backend>/api/v1/events`: it should answer with an empty list from the new database.
 4. Create the first admin account (see below), sign in to the admin panel, upload a picture, and check it shows on the website.
    Then open **Settings** in the admin panel and fill in the contact details, social links and live darshan address,
    and in **Refer & Earn → Rules** check which account is the main account.
+5. In **Refer & Earn → Rewards & redemption** check how many points make ₹1 and where points can be spent, and in
+   **Registration → Member Upgrades** check the member levels and their prices.
 5. Razorpay webhook, Google sign-in and email need no change while the backend address stays the same.
 
 ## 5. Before switching: decide about the data

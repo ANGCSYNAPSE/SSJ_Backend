@@ -2,18 +2,31 @@ import { z } from "zod";
 
 const points = z.number().int().min(0).max(100_000);
 
-/** The admin's referral rules. levelPoints[0] is level 1 (whoever owns the code). */
+/**
+ * The admin's referral rules. levelPoints[0] is level 1 (whoever owns the code); [50] alone means only the direct referrer
+ * earns. masterPercent: the main account's share of every registration, as a percentage of the level-1 reward.
+ */
 export const referralRulesSchema = z
   .object({
-    joinerPoints: points,
+    welcomePoints: points,
+    referralBonusPoints: points,
     levelPoints: z.array(points).min(1, "Give at least the points for level 1.").max(50),
     deeperPoints: points,
     milestoneBasis: z.enum(["network", "direct"]),
-    // the main account at the top of the tree (an admin), and what it earns for every new person
     rootUserId: z.string().uuid().nullable().optional(),
+    masterPercent: z.number().min(0).max(100),
+    // offer numbers members may end their code with (ROHIT300 gives 300 points to whoever joins); older panels leave it out
+    codeOffers: z
+      .array(z.number().int().min(1, "An offer is at least 1 point.").max(100_000))
+      .max(3, "At most 3 offers.")
+      .refine((l) => new Set(l).size === l.length, "Each offer must be a different number.")
+      .optional(),
+    // older admin panels still send these; they are worked out from the others now
+    joinerPoints: points.optional(),
     rootPoints: points.optional(),
   })
-  .strict();
+  .strict()
+  .transform(({ joinerPoints: _joiner, rootPoints: _root, ...rules }) => rules);
 
 /** A code a person chooses for themselves. */
 export const changeCodeSchema = z.object({ code: z.string().trim().min(1, "Enter a code.").max(20) }).strict();
@@ -22,8 +35,11 @@ export const adjustPointsSchema = z
   .object({
     points: z.number().int().min(-100_000).max(100_000).refine((n) => n !== 0, "Give a number of points other than 0."),
     reason: z.string().trim().min(5, "Give a reason (it is shown to the person).").max(500),
+    // a promotion is a gift from a campaign or special activity (always added); an adjustment corrects a balance
+    kind: z.enum(["adjustment", "promotion"]).default("adjustment"),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.kind !== "promotion" || v.points > 0, { message: "Promotional points can only be added.", path: ["points"] });
 
 export const reverseEntrySchema = z.object({ reason: z.string().trim().min(5, "Give a reason.").max(500) }).strict();
 

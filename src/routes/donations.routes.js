@@ -17,6 +17,7 @@ import { DonationModel } from "../models/donation.model.js";
 import { getSevaChanges, saveSevaChange } from "../models/sevaCatalogue.model.js";
 import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, sevaCardSchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
 import { createRazorpayOrder, verifyPaymentSignature, verifyWebhookSignature } from "../services/razorpay.service.js";
+import { confirm as confirmPoints, planPayment, refund as refundPoints, release as releasePoints, reserve as reservePoints } from "../services/wallet.service.js";
 
 /**
  * @openapi
@@ -173,17 +174,31 @@ donationsRouter.post(
   attachUserIfPresent,
   validate(createDonationOrderSchema),
   asyncHandler(async (req, res) => {
-    const { amount, cause, donorName, email, phone, anonymous, wantReceipt, sevaType, occasion, dedicatedTo, message, preferredDate, city, payMethod, instructions, gotra, attend, updates, witness, witnessTime, videoNumber } =
+    const { amount, points, cause, donorName, email, phone, anonymous, wantReceipt, sevaType, occasion, dedicatedTo, message, preferredDate, city, payMethod, instructions, gotra, attend, updates, witness, witnessTime, videoNumber } =
       req.validated;
 
+    // Points: the discount is worked out here from the real balance, never taken from the browser.
+    const plan = await planPayment(req.user, "seva", amount, points);
+    const charge = plan ? plan.payable : amount;
+
     const order = await createRazorpayOrder({
-      amountInPaise: Math.round(amount * 100),
+      amountInPaise: Math.round(charge * 100),
       receipt: `donation_${Date.now()}`,
-      notes: { cause, donor_name: donorName, anonymous: String(anonymous), ...(sevaType ? { seva: sevaType } : {}) },
+      notes: {
+        cause,
+        donor_name: donorName,
+        anonymous: String(anonymous),
+        ...(sevaType ? { seva: sevaType } : {}),
+        ...(plan ? { price: String(amount), points: String(plan.points), points_discount: String(plan.discount) } : {}),
+      },
     });
 
+    // Held until the payment finishes: spent if it succeeds, free again if it fails or is abandoned.
+    if (plan) await reservePoints(req.user.id, "seva", order.id, plan);
+
     const created = await DonationModel.create({
-      amountInRupees: amount,
+      amountInRupees: charge,
+      ...(plan ? { originalAmount: amount, pointsRedeemed: plan.points, pointsDiscount: plan.discount } : {}),
       cause,
       donorName,
       email,
@@ -206,6 +221,9 @@ donationsRouter.post(
       videoNumber,
       razorpayOrderId: order.id,
       status: "created",
+    }).catch(async (error) => {
+      if (plan) await releasePoints("seva", order.id);
+      throw error;
     });
 
     // Someone signed in: the seva is theirs even if they typed another email. Never a reason to stop the payment.
@@ -223,6 +241,10 @@ donationsRouter.post(
         amount: order.amount,
         currency: order.currency,
         keyId: env.razorpay.keyId,
+        price: amount,
+        points: plan?.points ?? 0,
+        discount: plan?.discount ?? 0,
+        payable: charge,
       },
     });
   }),
@@ -250,6 +272,7 @@ donationsRouter.post(
         status: "paid",
         razorpayPaymentId: razorpay_payment_id,
       });
+      await confirmPoints("seva", razorpay_order_id); // the points held for it are now spent
       await emailDonationReceipt(donation.id); // once, even if the webhook reports it too
     }
 
@@ -478,13 +501,22 @@ donationsWebhookRouter.post(
     if (orderId) {
       const donation = await DonationModel.findOne("razorpay_order_id = $1", [orderId]);
       if (donation) {
+        // A late "failed" for an earlier attempt never undoes a seva that was paid.
         const status =
-          event.event === "payment.captured" ? "paid" : event.event === "payment.failed" ? "failed" : donation.status;
+          event.event === "payment.captured" ? "paid" : event.event === "payment.failed" && donation.status !== "paid" ? "failed" : donation.status;
         await DonationModel.update(donation.id, {
           status,
           razorpayPaymentId: paymentId ?? donation.razorpayPaymentId,
         });
+        if (event.event === "payment.captured") await confirmPoints("seva", orderId);
+        else if (status === "failed") await releasePoints("seva", orderId); // the points held for it are free again
         if (status === "paid") await emailDonationReceipt(donation.id);
+
+        // Refunded from the Razorpay dashboard: the same share of the points used comes back (never twice).
+        const payment = event?.payload?.payment?.entity;
+        if (event.event?.startsWith("refund.") && event.event !== "refund.failed" && payment?.amount > 0 && payment.amount_refunded > 0) {
+          await refundPoints("seva", orderId, payment.amount_refunded / payment.amount, { reason: "Points given back: seva refunded" });
+        }
       }
     }
 

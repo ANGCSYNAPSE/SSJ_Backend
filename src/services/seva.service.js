@@ -76,6 +76,7 @@ export function sevaDocument(donation, owner) {
 
   const siteUrl = env.siteUrl.replace(/^https?:\/\//, "");
   const amount = Number(donation.amountInRupees);
+  const discount = Number(donation.pointsDiscount ?? 0); // part of the seva paid with points
   const name = !printable(donation.donorName) && printable(owner?.fullName) ? owner.fullName : donation.donorName;
   const number = sevaReceiptNo(donation.id);
 
@@ -94,10 +95,19 @@ export function sevaDocument(donation, owner) {
         {
           description: printable(donation.cause) ? `${donation.cause} - seva offering` : "Seva offering",
           reference: paymentWords(donation),
-          amount,
+          amount: discount > 0 ? Number(donation.originalAmount) : amount,
         },
+        ...(discount > 0 ? [{ description: `Paid with ${Number(donation.pointsRedeemed)} reward points`, reference: "Points wallet", amount: -discount }] : []),
       ],
-      summary: [{ label: "Amount received", value: inr(amount), strong: true, tone: "good" }],
+      summary: [
+        ...(discount > 0
+          ? [
+              { label: "Seva amount", value: inr(Number(donation.originalAmount)) },
+              { label: "Points discount", value: `- ${inr(discount)}` },
+            ]
+          : []),
+        { label: "Amount received", value: inr(amount), strong: true, tone: "good" },
+      ],
       notes: [
         ...(printable(donation.dedicatedTo) ? [`Offered in the name of ${donation.dedicatedTo}.`] : []),
         `Thank you for your seva. Refunds, if any, are handled as described in our Refund Policy on ${siteUrl}/refund-policy.`,

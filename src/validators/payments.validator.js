@@ -1,8 +1,11 @@
+import { pointsField } from "./wallet.validator.js";
 import { z } from "zod";
 
 /** A payment towards the registration fee, in whole rupees. The route checks it against what is still owed. */
 export const registrationOrderSchema = z.object({
   amount: z.number({ message: "Enter an amount in rupees." }).int("Enter a whole number of rupees.").positive(),
+  // points to spend on this payment (optional; the server works out the discount itself)
+  points: pointsField,
 });
 
 export const verifyRegistrationPaymentSchema = z.object({

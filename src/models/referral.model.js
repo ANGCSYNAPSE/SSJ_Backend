@@ -9,7 +9,7 @@ import { isVolunteerOnly } from "../services/access.service.js";
 export const REFERRAL_POINTS = 50;
 export const WELCOME_POINTS = 100;
 
-const CODE = /^[A-Z0-9]{6,12}$/;
+const CODE = /^[A-Z0-9]{5,12}$/;
 
 /** "sj-ab12 cd" -> "SJAB12CD"; null when it cannot be a code at all. */
 export function normaliseCode(value) {

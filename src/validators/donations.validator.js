@@ -1,3 +1,4 @@
+import { pointsField } from "./wallet.validator.js";
 import { z } from "zod";
 
 /** Optional free text: blank becomes "not given". */
@@ -11,6 +12,8 @@ const text = (max) =>
 
 export const createDonationOrderSchema = z.object({
   amount: z.number().positive("amount must be a positive number of rupees").max(10_000_000, "amount is too large"),
+  // points the signed-in person chooses to spend on this seva (optional; the server works out the discount itself)
+  points: pointsField,
   cause: z.string().trim().min(1).max(255),
   donorName: z.string().trim().min(2),
   email: z.string().trim().email().optional(),

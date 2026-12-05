@@ -42,6 +42,8 @@ import {
   verifyPaymentSignature,
   verifyWebhookSignature,
 } from "../services/razorpay.service.js";
+import { PAYMENT_PURPOSE_UPGRADE, markFailed as markUpgradeFailed, markPaid as markUpgradePaid, payableFor } from "../services/upgrades.service.js";
+import { planPayment, refund as refundPoints, release as releasePoints, reserve as reservePoints } from "../services/wallet.service.js";
 
 /** The member's own registration fee. Mounted at /api/v1/payments. */
 export const paymentsRouter = Router();
@@ -103,7 +105,17 @@ const money = (row) => ({
   paidAt: row.paidAt,
   createdAt: row.createdAt,
   refunded: Number(row.refundedAmount ?? 0),
+  // paid partly with points: `amount` counts towards the fee, `payable` is what was charged, the rest came from points
+  payable: row.payableInRupees == null ? Number(row.amountInRupees) : Number(row.payableInRupees),
+  pointsRedeemed: Number(row.pointsRedeemed ?? 0),
+  pointsDiscount: Number(row.pointsDiscount ?? 0),
 });
+
+/** What Razorpay charges (or charged) for a fee payment: less than its amount when points paid part of it. */
+const chargedOf = (row) => Number(row.payableInRupees ?? row.amountInRupees);
+
+/** Of a fee amount (what counts towards the fee), the money part: points paid the rest. */
+const cashShare = (row, feeAmount) => Math.round(((feeAmount * chargedOf(row)) / Number(row.amountInRupees)) * 100) / 100;
 
 /**
  * Where a person stands on the registration fee: how much is paid, what is left, and what they
@@ -184,7 +196,7 @@ paymentsRouter.post(
   requireAuth,
   validate(registrationOrderSchema),
   asyncHandler(async (req, res) => {
-    const { amount } = req.validated;
+    const { amount, points } = req.validated;
     const user = await UserModel.findById(req.user.id);
     if (!user) throw ApiError.notFound("Account not found.");
 
@@ -201,23 +213,41 @@ paymentsRouter.post(
     }
     const kind = amount === next.balance ? "full" : "part";
 
+    // Points: the whole amount counts towards the fee; the discount is worked out here and only the rest is charged.
+    const plan = await planPayment(user, "registration", amount, points);
+    const charge = plan ? plan.payable : amount;
+
     // The receipt and notes mark this as a Shyam Jagat registration fee in the Razorpay dashboard,
     // and are what the webhook checks before it touches anything.
     const receipt = `SJ-REG-${user.id.slice(0, 8)}-${Date.now()}`;
     const order = await createRazorpayOrder({
-      amountInPaise: amount * 100,
+      amountInPaise: Math.round(charge * 100),
       receipt,
-      notes: { app: PAYMENT_APP, purpose: PAYMENT_PURPOSE, user_id: user.id, kind, name: user.fullName },
+      notes: {
+        app: PAYMENT_APP,
+        purpose: PAYMENT_PURPOSE,
+        user_id: user.id,
+        kind,
+        name: user.fullName,
+        ...(plan ? { fee_amount: String(amount), points: String(plan.points), points_discount: String(plan.discount) } : {}),
+      },
     });
+
+    // Held until the payment finishes: spent if it succeeds, free again if it fails or is abandoned.
+    if (plan) await reservePoints(user.id, "registration", order.id, plan);
 
     await RegistrationPaymentModel.create({
       userId: user.id,
       plan: kind,
       amountInRupees: amount,
+      ...(plan ? { payableInRupees: charge, pointsRedeemed: plan.points, pointsDiscount: plan.discount } : {}),
       status: "created",
       receipt,
       razorpayOrderId: order.id,
       source: "razorpay",
+    }).catch(async (error) => {
+      if (plan) await releasePoints("registration", order.id);
+      throw error;
     });
 
     sendSuccess(res, {
@@ -229,6 +259,10 @@ paymentsRouter.post(
         currency: order.currency,
         keyId: env.razorpay.keyId,
         kind,
+        price: amount,
+        points: plan?.points ?? 0,
+        discount: plan?.discount ?? 0,
+        payable: charge,
         label: kind === "full" ? "Registration fee" : "Registration fee (part payment)",
         prefill: { name: user.fullName, email: user.email, contact: user.mobile },
       },
@@ -253,7 +287,7 @@ paymentsRouter.post(
     }
 
     // A valid signature proves the ids belong together; only Razorpay's own payment status proves the money moved.
-    const check = await confirmPayment({ orderId, paymentId, amountInPaise: Math.round(Number(row.amountInRupees) * 100) });
+    const check = await confirmPayment({ orderId, paymentId, amountInPaise: Math.round(chargedOf(row) * 100) });
     if (check.state === "mismatch") {
       await RegistrationPaymentModel.markFailed(orderId, paymentId, "Payment did not match the order");
       throw ApiError.badRequest("Payment could not be verified.");
@@ -294,13 +328,24 @@ registrationWebhookRouter.post(
     const notes = payment?.notes ?? order?.notes ?? {};
     const orderId = payment?.order_id ?? order?.id;
 
+    // a member upgrade (paid the same way): settled by the upgrades service; the team then approves or declines it
+    if (notes.app === PAYMENT_APP && notes.purpose === PAYMENT_PURPOSE_UPGRADE && orderId) {
+      if (event.event === "payment.captured" || event.event === "order.paid") {
+        const due = await payableFor(orderId);
+        const paidPaise = Number(payment?.amount ?? order?.amount_paid);
+        if (due !== null && paidPaise >= Math.round(due * 100)) await markUpgradePaid(orderId, payment?.id);
+      } else if (event.event === "payment.failed") {
+        await markUpgradeFailed(orderId, payment?.error_description);
+      }
+    }
+
     const isOurs = notes.app === PAYMENT_APP && notes.purpose === PAYMENT_PURPOSE;
     if (isOurs && orderId) {
       if (event.event === "payment.captured" || event.event === "order.paid") {
         // Only an order we created, paid for at least the amount we asked for (a customer-borne Razorpay fee makes it a little more).
         const row = await RegistrationPaymentModel.findByOrderId(orderId);
         const paidPaise = Number(payment?.amount ?? order?.amount_paid);
-        if (row && paidPaise >= Math.round(Number(row.amountInRupees) * 100)) {
+        if (row && paidPaise >= Math.round(chargedOf(row) * 100)) {
           await notifyPaid(await RegistrationPaymentModel.markPaid(orderId, payment?.id));
         }
       } else if (event.event === "payment.failed") {
@@ -311,7 +356,7 @@ registrationWebhookRouter.post(
             kind: "warning",
             category: "payment",
             title: "Payment did not go through",
-            message: `Your payment of ₹${Number(failed.amountInRupees).toLocaleString("en-IN")} towards the registration fee was not completed. Nothing was charged; you can try again.`,
+            message: `Your payment of ₹${chargedOf(failed).toLocaleString("en-IN")} towards the registration fee was not completed. Nothing was charged; you can try again.`,
             link: "/profile#membership",
             dedupeKey: `payment-failed:${orderId}`,
             data: { type: "payment_failed" },
@@ -323,7 +368,9 @@ registrationWebhookRouter.post(
       const row = refund?.payment_id ? await RegistrationPaymentModel.findByRazorpayPaymentId(refund.payment_id) : null;
       // Only payments in our own table: anything else on the shared Razorpay account is not ours to touch.
       if (row && refund?.id) {
-        const amount = Number(refund.amount) / 100;
+        const cash = Number(refund.amount) / 100;
+        // Razorpay reports the money; the fee counts the points part too, so a refund of a points payment covers both.
+        const amount = row.payableInRupees == null ? cash : Math.min(Number(row.amountInRupees), Math.round(((cash * Number(row.amountInRupees)) / chargedOf(row)) * 100) / 100);
         const status = event.event === "refund.failed" ? "failed" : event.event === "refund.processed" ? "processed" : "pending";
         const { inserted } = await RegistrationPaymentModel.recordRefund({
           paymentId: row.id,
@@ -332,8 +379,9 @@ registrationWebhookRouter.post(
           status,
           source: "dashboard",
         });
-        if (inserted && status !== "failed") await notifyRefund(row, amount, refund.id);
+        if (inserted && status !== "failed") await notifyRefund(row, cash, refund.id);
         if (!inserted && status !== "pending") await RegistrationPaymentModel.settleRefund(refund.id, status);
+        if (status !== "failed") await givePointsBack(row.id);
       }
     }
     sendSuccess(res, { message: "Received.", data: { received: true, event: event.event } });
@@ -410,13 +458,23 @@ async function refundOnePayment(row, amount, reason, adminId, { notify = true } 
   // nothing to refund there: the refund is only recorded here.
   const isMock = /^pay_mock_/.test(row.razorpayPaymentId ?? "") || /^order_mock_/.test(row.razorpayOrderId ?? "");
 
+  // `amount` counts towards the fee. For a payment made partly with points, only its money part goes back through
+  // Razorpay (never more than was charged), and the points part goes back to the wallet below.
+  const left = leftOf(row);
+  const cash =
+    row.payableInRupees == null
+      ? amount
+      : amount >= left
+        ? Math.round((chargedOf(row) - cashShare(row, Number(row.amountInRupees) - left)) * 100) / 100
+        : cashShare(row, amount);
+
   let refundId = null;
   let status = "processed";
-  if (row.source === "razorpay" && !isMock) {
+  if (row.source === "razorpay" && !isMock && cash > 0) {
     if (!row.razorpayPaymentId) throw ApiError.badRequest("This payment has no Razorpay payment id, so it cannot be refunded through Razorpay.");
     const refund = await refundRazorpayPayment({
       paymentId: row.razorpayPaymentId,
-      amountInPaise: Math.round(amount * 100),
+      amountInPaise: Math.round(cash * 100),
       notes: { app: PAYMENT_APP, purpose: "registration_fee_refund", reason: reason.slice(0, 200) },
       receipt: `SJ-RFD-${Date.now().toString(36)}`,
     });
@@ -433,10 +491,25 @@ async function refundOnePayment(row, amount, reason, adminId, { notify = true } 
     reason,
     createdBy: adminId,
   });
-  if (inserted && notify) await notifyRefund(row, amount, refundId, { manual: row.source !== "razorpay" });
+  if (inserted && notify) await notifyRefund(row, cash, refundId, { manual: row.source !== "razorpay" });
   else if (!inserted && refundId && status !== "pending") await RegistrationPaymentModel.settleRefund(refundId, status);
+  if (status !== "failed") await givePointsBack(row.id);
 
-  return { refundId, status, isMock };
+  return { refundId, status, isMock, cash };
+}
+
+/**
+ * A fee payment made partly with points was (partly) refunded: the same share of its points goes back to the wallet.
+ * The share is of everything refunded so far, so the admin's click and Razorpay's webhook never give points twice.
+ */
+async function givePointsBack(paymentRowId) {
+  const row = await RegistrationPaymentModel.findById(paymentRowId);
+  if (!row?.razorpayOrderId || !(Number(row.pointsRedeemed ?? 0) > 0)) return 0;
+  const share = Number(row.refundedAmount ?? 0) / Number(row.amountInRupees);
+  return refundPoints("registration", row.razorpayOrderId, share, { reason: "Points given back: registration fee refunded" }).catch((error) => {
+    console.error("[wallet] points not given back:", error.message);
+    return 0;
+  });
 }
 
 const leftOf = (row) => Math.round((Number(row.amountInRupees) - Number(row.refundedAmount ?? 0)) * 100) / 100;
@@ -454,17 +527,18 @@ adminPaymentsRouter.post(
     const amount = req.validated.amount ?? left;
     if (amount > left) throw ApiError.badRequest(`At most ₹${left.toLocaleString("en-IN")} can still be refunded on this payment.`);
 
-    const { refundId, status, isMock } = await refundOnePayment(row, amount, req.validated.reason, req.user.id);
+    const { refundId, status, isMock, cash } = await refundOnePayment(row, amount, req.validated.reason, req.user.id);
+    const pointsNote = cash < amount ? ` ₹${cash.toLocaleString("en-IN")} goes back as money and the points used for the rest go back to the member's wallet.` : "";
 
     const updated = await RegistrationPaymentModel.findById(row.id);
     const fee = await feeStatusFor(row.userId);
     sendSuccess(res, {
       message: isMock
         ? `Refund of ₹${amount.toLocaleString("en-IN")} recorded. This was a test payment from the old dummy checkout, so nothing was sent to Razorpay; the member was notified.`
-        : row.source === "razorpay" ? `Refund of ₹${amount.toLocaleString("en-IN")} started. The customer receives it in 5 to 7 working days.` : `Refund of ₹${amount.toLocaleString("en-IN")} recorded.`,
+        : (row.source === "razorpay" ? `Refund of ₹${amount.toLocaleString("en-IN")} started. The customer receives it in 5 to 7 working days.` : `Refund of ₹${amount.toLocaleString("en-IN")} recorded.`) + pointsNote,
       data: {
         payment: money(updated),
-        refund: { id: refundId, amount, status },
+        refund: { id: refundId, amount, cash, status },
         fee,
         // The person has fallen below the minimum fee: the admin may want to un-verify or message them.
         belowMinimum: fee.paid < fee.minimum,
@@ -507,7 +581,7 @@ adminPaymentsRouter.post(
       const take = Math.min(remaining, leftOf(payment));
       try {
         const result = await refundOnePayment(payment, take, reason, req.user.id, { notify: false });
-        done.push({ paymentId: payment.id, amount: take, id: result.refundId, status: result.status, source: payment.source });
+        done.push({ paymentId: payment.id, amount: take, cash: result.cash, id: result.refundId, status: result.status, source: payment.source });
         remaining = Math.round((remaining - take) * 100) / 100;
       } catch (error) {
         stopped = error;
@@ -516,9 +590,10 @@ adminPaymentsRouter.post(
     }
 
     const refundedTotal = Math.round(done.reduce((sum, d) => sum + d.amount, 0) * 100) / 100;
+    const cashTotal = Math.round(done.reduce((sum, d) => sum + d.cash, 0) * 100) / 100; // less when points paid part of it
     if (refundedTotal > 0) {
       // One message for the whole refund, not one per payment.
-      await notifyRefund({ id: done[0].paymentId, userId }, refundedTotal, `fee:${done[0].id ?? done[0].paymentId}:${done.length}`, { manual: done.every((d) => d.source !== "razorpay") });
+      await notifyRefund({ id: done[0].paymentId, userId }, cashTotal, `fee:${done[0].id ?? done[0].paymentId}:${done.length}`, { manual: done.every((d) => d.source !== "razorpay") });
     }
     if (stopped) {
       if (done.length === 0) throw stopped;
@@ -723,7 +798,7 @@ adminPaymentsRouter.post(
     const payments = await fetchOrderPayments(row.razorpayOrderId);
     if (payments === null) throw new ApiError(502, "Razorpay could not be reached. Please try again in a moment.");
 
-    const expected = Math.round(Number(row.amountInRupees) * 100);
+    const expected = Math.round(chargedOf(row) * 100);
     const captured = payments.find((p) => (p.status === "captured" || p.status === "authorized") && Number(p.amount) >= expected);
     const updated = captured
       ? await RegistrationPaymentModel.markPaid(row.razorpayOrderId, captured.id)

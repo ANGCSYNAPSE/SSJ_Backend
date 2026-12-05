@@ -296,7 +296,7 @@ adminReferralsRouter.post(
   "/:userId/adjust",
   validate(adjustPointsSchema),
   asyncHandler(async (req, res) => {
-    const row = await adjust(needId(req.params.userId), req.validated.points, req.validated.reason, req.user.id).catch(needsUpdate);
+    const row = await adjust(needId(req.params.userId), req.validated.points, req.validated.reason, req.user.id, req.validated.kind).catch(needsUpdate);
     sendSuccess(res, { status: 201, message: "Points adjusted.", data: row });
   }),
 );

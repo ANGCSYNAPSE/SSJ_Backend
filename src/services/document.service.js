@@ -66,7 +66,13 @@ export async function buildDocument({ paymentId, kind = "receipt", ownerId }) {
   }
 
   const amount = Number(payment.amount_in_rupees);
-  const lines = [{ description: "Registration fee - payment received", reference: reference(payment), amount }];
+  const discount = Number(payment.points_discount ?? 0); // part of this payment made with points
+  const lines = discount > 0
+    ? [
+        { description: "Registration fee - payment received", reference: reference(payment), amount: amount - discount },
+        { description: `Paid with ${Number(payment.points_redeemed)} reward points`, reference: "Points wallet", amount: discount },
+      ]
+    : [{ description: "Registration fee - payment received", reference: reference(payment), amount }];
   if (Number(payment.refunded_amount) > 0) lines.push({ description: "Refund made to you", reference: "See the refund policy", amount: -Number(payment.refunded_amount) });
   return {
     kind: "receipt",

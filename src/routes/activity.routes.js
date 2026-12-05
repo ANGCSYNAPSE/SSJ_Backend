@@ -58,6 +58,13 @@ adminActivityRouter.get(
         ORDER BY COALESCE(r.cancelled_at, r.created_at) DESC LIMIT 10`,
     ).catch(() => []);
     rows.push(...joins);
+    // paid member upgrades waiting for the team's decision (kept apart: the table only exists after migration 068)
+    const upgrades = await sql(
+      `SELECT 'upgrade' AS kind, m.id::text AS id, u.full_name AS who, m.level_name AS detail, m.payable AS amount, COALESCE(m.paid_at, m.created_at) AS at
+         FROM member_upgrades m JOIN users u ON u.id = m.user_id
+        WHERE m.status = 'pending_approval' ORDER BY m.paid_at DESC NULLS LAST LIMIT 10`,
+    ).catch(() => []);
+    rows.push(...upgrades);
     rows.sort((a, b) => new Date(b.at) - new Date(a.at));
     rows.splice(30);
 
@@ -67,6 +74,8 @@ adminActivityRouter.get(
           return { title: `${row.who} joined ${row.detail}`, detail: row.role === "attendee" ? "To attend" : `As ${row.role}`, link: `/events/${row.event_id}/manage` };
         case "event_cancel":
           return { title: `${row.who} cancelled`, detail: row.detail, link: `/events/${row.event_id}/manage` };
+        case "upgrade":
+          return { title: `${row.who} wants to be a ${row.detail}`, detail: `Paid ₹${Number(row.amount).toLocaleString("en-IN")} · waiting for approval`, link: "/upgrades" };
         case "signup":
           return { title: `${row.who} joined`, detail: "New member", link: "/verification" };
         case "registration":

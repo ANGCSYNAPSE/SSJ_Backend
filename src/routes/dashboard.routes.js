@@ -5,6 +5,7 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAdmin } from "../middleware/auth.js";
 import { getActivityFeed, getDashboardStats, getDonationTrends } from "../services/dashboard.service.js";
 import { AWAITING_REVIEW, LIVE_REGISTRATIONS } from "../models/profile.model.js";
+import { waitingCount } from "../services/upgrades.service.js";
 
 /**
  * @openapi
@@ -59,6 +60,7 @@ dashboardRouter.get(
       sql(`SELECT COUNT(*)::int AS n FROM contact_submissions WHERE NOT is_handled`),
       sql(`SELECT COUNT(*)::int AS n FROM gallery_items WHERE status = 'pending'`),
     ]);
+    const upgrades = await waitingCount();
     sendSuccess(res, {
       data: {
         registrations: reg.registrations ?? 0,
@@ -70,6 +72,7 @@ dashboardRouter.get(
         verification: verification.n ?? 0,
         contactInquiries: contact.n ?? 0,
         gallery: gallery.n ?? 0,
+        upgrades,
       },
     });
   }),
