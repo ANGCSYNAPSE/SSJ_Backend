@@ -11,7 +11,7 @@ import { validate } from "../middleware/validate.js";
 import { isVolunteerOnly } from "../services/access.service.js";
 
 /**
- * A membership card and shareable digital card: membership number, name, photo, city and what the person is on Shyam Jagat,
+ * A membership card and shareable digital card: membership number, name, photo, city and what the person is on Shyam Jagat Foundation,
  * with a QR code that opens the card's own page. A paid membership is valid for one year. The owner's card carries all their details; the public page shows a phone
  * number, email and address only if the owner switches that on. It is open only while the owner has sharing switched on.
  */

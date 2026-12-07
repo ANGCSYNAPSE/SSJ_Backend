@@ -60,7 +60,7 @@ export async function buildDocument({ paymentId, kind = "receipt", ownerId }) {
           ...(refunded > 0 ? [{ label: "Refunded", value: inr(refunded) }] : []),
           { label: "Balance due", value: inr(balance), strong: true, tone: balance > 0 ? "bad" : "good" },
         ],
-        notes: [balance > 0 ? `A balance of ${inr(balance)} is still pending. You can pay it any time from your profile on ${base.siteUrl}.` : "Your registration fee is paid in full. Thank you for being part of Shyam Jagat."],
+        notes: [balance > 0 ? `A balance of ${inr(balance)} is still pending. You can pay it any time from your profile on ${base.siteUrl}.` : "Your registration fee is paid in full. Thank you for being part of Shyam Jagat Foundation."],
       },
     };
   }

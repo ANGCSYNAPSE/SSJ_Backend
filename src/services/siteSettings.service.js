@@ -10,12 +10,12 @@ const KEY = "site";
 
 export const DEFAULTS = {
   organisation: {
-    name: "Shyam Jagat",
+    name: "Shyam Jagat Foundation",
     tagline: "Faith, Service, Humanity",
     contactEmail: "shyamjagatindia@gmail.com",
     phone: "+91 99900 53600",
     whatsapp: "+91 99900 53600",
-    office: "Shyam Jagat Trust, Sector 3, Vidhyadhar Nagar, Jaipur, Rajasthan - 302039",
+    office: "Shyam Jagat Foundation Trust, Sector 3, Vidhyadhar Nagar, Jaipur, Rajasthan - 302039",
   },
   social: { facebook: "", instagram: "", youtube: "", twitter: "" },
   announcement: { enabled: false, text: "", link: "", tone: "info" },

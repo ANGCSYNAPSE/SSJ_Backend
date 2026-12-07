@@ -354,7 +354,7 @@ export const onlinePaymentOpen = () => !env.paymentsPaused && razorpayConfigured
 export async function startPayment(user, { appointmentId, changeId }) {
   if (!onlinePaymentOpen()) throw ApiError.serviceUnavailable("Online payment opens soon. The team will contact you to collect it (cash, UPI or bank transfer).");
   let due = 0;
-  let label = "Shyam Jagat team fee";
+  let label = "Shyam Jagat Foundation team fee";
   if (changeId) {
     const change = await findChange(changeId);
     if (!change || change.userId !== user.id || change.status !== "awaiting_payment") throw ApiError.notFound("There is nothing to pay for this change.");

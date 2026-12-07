@@ -93,7 +93,7 @@ describe("receipts by email", () => {
     assert.equal(made.status, 201);
     assert.equal(receiptsTo(user.email), 1);
     const mail = lastMailTo(user.email);
-    assert.match(mail.text, /Recorded by the Shyam Jagat team \(paid at the temple\)/);
+    assert.match(mail.text, /Recorded by the Shyam Jagat Foundation team \(paid at the temple\)/);
     assert.match(mail.text, /Amount paid: ₹700/);
   });
 

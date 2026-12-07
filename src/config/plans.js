@@ -8,7 +8,7 @@ import { sql } from "./database.js";
  * deploy. These defaults apply until someone does. The site reads the amounts from the API and never
  * hard-codes a price.
  */
-export const DEFAULT_REGISTRATION_FEE = { total: 1100, minimum: 501 };
+export const DEFAULT_REGISTRATION_FEE = { total: 1100, minimum: 1100 };
 
 const SETTING_KEY = "registration_fee";
 const CACHE_MS = 15_000;
@@ -51,7 +51,7 @@ export async function registrationFeeHistory() {
   return row ? { updatedAt: row.updated_at, updatedBy: row.updated_by_name } : null;
 }
 
-/** Stamped on every Razorpay order so Shyam Jagat payments can always be told apart from other apps'. */
+/** Stamped on every Razorpay order so Shyam Jagat Foundation payments can always be told apart from other apps'. */
 export const PAYMENT_APP = "shyam_jagat";
 export const PAYMENT_PURPOSE = "registration_fee";
 

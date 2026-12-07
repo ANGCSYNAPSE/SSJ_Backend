@@ -618,7 +618,7 @@ export const SignupService = {
     await NotificationModel.notify(result.user.id, {
       kind: "success",
       category: "system",
-      title: free ? "Welcome, volunteer" : "Welcome to Shyam Jagat",
+      title: free ? "Welcome, volunteer" : "Welcome to Shyam Jagat Foundation",
       message: free
         ? "Thank you for offering your time. Your volunteer registration is with our team; we will be in touch when seva begins in your area. Jai Shri Shyam!"
         : skipped

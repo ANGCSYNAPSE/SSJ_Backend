@@ -80,7 +80,7 @@ export const ReferralModel = {
       kind: "success",
       category: "system",
       title: `You earned ${row.points} points`,
-      message: `${row.name} joined Shyam Jagat with your referral code. Jai Shri Shyam!`,
+      message: `${row.name} joined Shyam Jagat Foundation with your referral code. Jai Shri Shyam!`,
       link: "/profile#referrals",
       dedupeKey: `referral:${userId}`,
     });
@@ -88,7 +88,7 @@ export const ReferralModel = {
       kind: "success",
       category: "system",
       title: `Welcome! You earned ${row.referred_points} points`,
-      message: "You joined Shyam Jagat with a referral code. Share your own code to earn more. Jai Shri Shyam!",
+      message: "You joined Shyam Jagat Foundation with a referral code. Share your own code to earn more. Jai Shri Shyam!",
       link: "/profile#referrals",
       dedupeKey: `referral-welcome:${userId}`,
     });

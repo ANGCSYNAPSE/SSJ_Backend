@@ -5,11 +5,11 @@ const options = {
   definition: {
     openapi: "3.0.3",
     info: {
-      title: "Shyam Jagat API",
+      title: "Shyam Jagat Foundation API",
       version: "1.0.0",
       description:
-        "REST API for the Shyam Jagat platform — authentication, temples, artists, donations.",
-      contact: { name: "Shyam Jagat", email: "info@shyamjagat.org" },
+        "REST API for the Shyam Jagat Foundation platform — authentication, temples, artists, donations.",
+      contact: { name: "Shyam Jagat Foundation", email: "info@shyamjagat.org" },
     },
     servers: [
       { url: `http://localhost:${env.port}`, description: "Local development" },
@@ -17,7 +17,7 @@ const options = {
     tags: [
       { name: "Auth", description: "Signup, login and session handling" },
       { name: "Me", description: "The signed-in user's own dashboard and account" },
-      { name: "Payments", description: "Registration fee (Rs 501 / Rs 1100) and the admin payment reports" },
+      { name: "Payments", description: "Registration fee (Rs 1100) and the admin payment reports" },
     ],
     components: {
       securitySchemes: {

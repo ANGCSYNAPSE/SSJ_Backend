@@ -18,7 +18,7 @@ const DEPTH = 10000;
  * welcomePoints: every new account, with or without a code.
  * referralBonusPoints: added on top for joining with someone's code (so a referred person gets 50 + 50 = 100).
  * levelPoints: what each level above a new person earns; [50] = only the direct referrer (the code's owner) earns.
- * rootUserId: the main (master) account, Shyam Jagat's own. It sits at the top of the whole tree: everyone who joined without
+ * rootUserId: the main (master) account, Shyam Jagat Foundation's own. It sits at the top of the whole tree: everyone who joined without
  * a code is placed directly under it, so every person is somewhere below it. null = the first full admin.
  * masterPercent: the main account's platform reward for every registration anywhere in the tree, as a percentage of the
  * direct referral reward (10% of 50 = 5 points). It is paid whatever the depth, and also when the main account's own code
@@ -133,7 +133,7 @@ export async function creditWelcome(newUserIds, rules) {
   return sql(
     `INSERT INTO referral_ledger (user_id, kind, points, related_user_id, source_user_id, reason, credit_key)
      SELECT n.id, 'welcome', $1::int, n.id, (SELECT r.referrer_id FROM referrals r WHERE r.referred_user_id = n.id),
-            'Welcome bonus for joining Shyam Jagat', 'welcome:' || n.id
+            'Welcome bonus for joining Shyam Jagat Foundation', 'welcome:' || n.id
        FROM users n
       WHERE n.deleted_at IS NULL AND n.is_blocked = FALSE AND n.id IS DISTINCT FROM $2::uuid
         AND ($3::uuid[] IS NULL OR n.id = ANY($3::uuid[]))
@@ -368,7 +368,7 @@ export async function redeem(code, userId) {
       title: `You earned ${row.points} points`,
       message:
         row.level === 1
-          ? `${link.name} joined Shyam Jagat with your referral code. Jai Shri Shyam!`
+          ? `${link.name} joined Shyam Jagat Foundation with your referral code. Jai Shri Shyam!`
           : `${first} joined your network (level ${row.level}). Jai Shri Shyam!`,
       link: "/profile#referrals",
       dedupeKey: `referral:${userId}:${row.level}`,
@@ -905,7 +905,7 @@ export async function checkCode(userId, wanted) {
   const no = (message) => ({ code, available: false, message });
   if (!/^[A-Z0-9]{5,12}$/.test(code)) return no("Use 5 to 12 letters and numbers (no spaces or symbols).");
   if (!/[A-Z]/.test(code)) return no("Use at least one letter.");
-  if (RESERVED.test(code)) return no("This code is kept for Shyam Jagat. Please choose another.");
+  if (RESERVED.test(code)) return no("This code is kept for Shyam Jagat Foundation. Please choose another.");
   if (normaliseCode(code) !== code) return no("Use 5 to 12 letters and numbers.");
   const [me] = await sql(`SELECT referral_code FROM users WHERE id = $1`, [userId]);
   if (me?.referral_code === code) return no("This is already your code.");

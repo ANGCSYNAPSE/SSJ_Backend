@@ -74,7 +74,7 @@ export async function sendOtpSms({ to, code, minutes }) {
 }
 
 export const signupOtpText = (code, minutes) =>
-  `${code} is your Shyam Jagat verification code. It is valid for ${minutes} minutes. Do not share it with anyone.`;
+  `${code} is your Shyam Jagat Foundation verification code. It is valid for ${minutes} minutes. Do not share it with anyone.`;
 
 // Kept so older imports keep working; text sending now always goes through the one-time-code function.
 export const sendSms = async ({ to, text }) => {

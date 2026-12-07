@@ -323,7 +323,7 @@ describe("the fee is changed by an admin, not in code", () => {
 
       const settings = (await api("/admin/payments/settings", { token: admin })).body.data;
       assert.ok(settings.updatedAt);
-      assert.deepEqual(settings.defaults, { total: 1100, minimum: 501 });
+      assert.deepEqual(settings.defaults, { total: 1100, minimum: 1100 });
     } finally {
       await api("/admin/payments/settings", { method: "PUT", token: admin, body: original });
     }

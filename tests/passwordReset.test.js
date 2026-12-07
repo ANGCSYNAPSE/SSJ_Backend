@@ -26,7 +26,7 @@ describe("forgot password with an emailed code", () => {
     assert.equal(asked.body.data.resendAfterSeconds, 45);
 
     const mail = lastMailTo(user.email);
-    assert.match(mail.subject, /^\d{6} is your Shyam Jagat password reset code$/);
+    assert.match(mail.subject, /^\d{6} is your Shyam Jagat Foundation password reset code$/);
     assert.ok(!/reset-password\?token/.test(mail.text), "no link: the whole reset happens on the site");
 
     const verified = await verifyCode(user.email, codeFromMail(user.email));

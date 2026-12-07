@@ -90,7 +90,7 @@ export const env = {
     port: Number(process.env.SMTP_PORT ?? 587),
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
-    from: process.env.SMTP_FROM ?? "Shyam Jagat <no-reply@shyamjagat.com>",
+    from: process.env.SMTP_FROM ?? "Shyam Jagat Foundation <no-reply@shyamjagat.com>",
   },
 
   // Text messages. Empty until an SMS provider is chosen; signup then offers email only.

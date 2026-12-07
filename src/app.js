@@ -55,7 +55,7 @@ app.get("/api/docs", (_req, res) => {
   res.type("html").send(`<!DOCTYPE html>
 <html>
   <head>
-    <title>Shyam Jagat API Docs</title>
+    <title>Shyam Jagat Foundation API Docs</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css" />
   </head>
   <body>

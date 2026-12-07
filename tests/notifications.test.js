@@ -326,7 +326,7 @@ describe("automatic notifications", () => {
     const done = await payPending(pendingId, 501);
     const token = done.done.body.data.accessToken;
     const items = (await api("/notifications/feed", { token })).body.data.items;
-    const welcome = items.find((i) => i.title === "Welcome to Shyam Jagat");
+    const welcome = items.find((i) => i.title === "Welcome to Shyam Jagat Foundation");
     assert.ok(welcome);
     assert.match(welcome.message, /₹501/);
   });

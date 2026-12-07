@@ -26,6 +26,52 @@ import { isVolunteerOnly } from "../services/access.service.js";
 /** The signed-in user's own account page. Mounted at /api/v1/me. */
 export const meRouter = Router();
 
+/** A day as YYYY-MM-DD, not in the future; empty clears it. */
+const day = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Please choose a date.")
+  .refine((v) => !Number.isNaN(Date.parse(v)) && new Date(v) <= new Date() && v >= "1900-01-01", "Please choose a real date, not in the future.")
+  .nullable()
+  .optional()
+  .or(z.literal("").transform(() => null));
+
+const person = z.object({
+  name: z.string().trim().min(1, "Please write the name.").max(120),
+  dateOfBirth: day,
+  gender: z.enum(["male", "female", "other"]).nullable().optional(),
+});
+
+/** The optional personal and family details (migration 071). */
+const personalFields = {
+  dateOfBirth: day,
+  anniversary: day,
+  gender: z.enum(["male", "female", "other"]).nullable().optional(),
+  occupation: z.string().trim().max(80).nullable().optional(),
+  maritalStatus: z.enum(["single", "married", "widowed", "other"]).nullable().optional(),
+  spouse: person.extend({ mobile: z.string().trim().regex(/^\d{10}$/, "Enter a 10-digit mobile number.").nullable().optional().or(z.literal("").transform(() => null)) }).nullable().optional(),
+  children: z.array(person).max(12).optional(),
+  cardLayout: z.enum(["left", "right"]).optional(),
+};
+const PERSONAL_COLUMNS = { dateOfBirth: "date_of_birth", anniversary: "anniversary", gender: "gender", occupation: "occupation", maritalStatus: "marital_status", spouse: "spouse", children: "children", cardLayout: "card_layout" };
+const JSON_COLUMNS = new Set(["spouse", "children"]);
+
+/** The personal details as the page uses them. Read through to_jsonb, so the page still works before migration 071 is run. */
+const personalOf = (row) => {
+  const j = row ?? {};
+  const date = (v) => (v ? String(v).slice(0, 10) : null);
+  return {
+    dateOfBirth: date(j.date_of_birth),
+    anniversary: date(j.anniversary),
+    gender: j.gender ?? null,
+    occupation: j.occupation ?? null,
+    maritalStatus: j.marital_status ?? null,
+    spouse: j.spouse ?? null,
+    children: Array.isArray(j.children) ? j.children : [],
+    cardLayout: j.card_layout === "right" ? "right" : "left",
+  };
+};
+
 const updateAccountSchema = z
   .object({
     fullName: z.string().trim().min(2).max(120).optional(),
@@ -34,6 +80,7 @@ const updateAccountSchema = z
     bio: z.string().trim().max(300).nullable().optional(),
     socialLinks: socialLinksSchema.optional(),
     address: z.string().trim().max(250).nullable().optional(),
+    ...personalFields,
   })
   .strict();
 
@@ -81,11 +128,20 @@ meRouter.get(
     const found = await UserModel.findById(req.user.id);
     if (!found) throw ApiError.notFound("Account not found.");
     const [extra] = await sql(
-      `SELECT bio, social_links, to_jsonb(users) ? 'address' AS has_address, to_jsonb(users) ->> 'address' AS address FROM users WHERE id = $1`,
+      `SELECT bio, social_links, to_jsonb(users) ? 'address' AS has_address, to_jsonb(users) ->> 'address' AS address,
+              to_jsonb(users) ? 'date_of_birth' AS has_personal, to_jsonb(users) AS j
+         FROM users WHERE id = $1`,
       [found.id],
     );
-    // `address` is left out entirely while the database does not have it, so the form does not offer to save it.
-    const user = { ...found, bio: extra?.bio ?? null, socialLinks: extra?.social_links ?? {}, ...(extra?.has_address && { address: extra.address ?? null }) };
+    // `address` (and the personal details) are left out entirely while the database does not have them, so the form does not
+    // offer to save them.
+    const user = {
+      ...found,
+      bio: extra?.bio ?? null,
+      socialLinks: extra?.social_links ?? {},
+      ...(extra?.has_address && { address: extra.address ?? null }),
+      ...(extra?.has_personal && { personal: personalOf(extra.j) }),
+    };
 
     const summaries = await listProfilesForUser(user.id);
     const profiles = await Promise.all(
@@ -106,9 +162,20 @@ meRouter.get(
     );
 
     // The account itself: name, email, mobile are always there; these are the optional extras.
+    const married = user.personal?.maritalStatus === "married";
     const accountChecks = [
-      { key: "location", filled: Boolean(user.location) },
       { key: "avatarUrl", filled: Boolean(user.avatarUrl) },
+      { key: "location", filled: Boolean(user.location) },
+      ...(user.address !== undefined ? [{ key: "address", filled: Boolean(user.address) }] : []),
+      { key: "mobileVerified", filled: Boolean(user.mobileVerified) },
+      ...(user.personal
+        ? [
+            { key: "dateOfBirth", filled: Boolean(user.personal.dateOfBirth) },
+            { key: "gender", filled: Boolean(user.personal.gender) },
+            { key: "maritalStatus", filled: Boolean(user.personal.maritalStatus) },
+            ...(married ? [{ key: "anniversary", filled: Boolean(user.personal.anniversary) }, { key: "spouse", filled: Boolean(user.personal.spouse?.name) }] : []),
+          ]
+        : []),
     ];
     const required = profiles.reduce((sum, p) => sum + p.requiredCount, 0) + accountChecks.length;
     const missing = profiles.reduce((sum, p) => sum + p.missing.length, 0) + accountChecks.filter((c) => !c.filled).length;
@@ -140,6 +207,7 @@ meRouter.get(
         completion: {
           percent: percent(required, missing),
           missingAccount: accountChecks.filter((c) => !c.filled).map((c) => c.key),
+          account: accountChecks,
         },
         profiles,
         volunteer: volunteer ?? undefined,
@@ -224,7 +292,17 @@ meRouter.patch(
   requireAuth,
   validate(updateAccountSchema),
   asyncHandler(async (req, res) => {
-    const { bio, socialLinks, address, ...rest } = req.validated;
+    const { bio, socialLinks, address, ...all } = req.validated;
+    const rest = Object.fromEntries(Object.entries(all).filter(([k]) => !(k in PERSONAL_COLUMNS)));
+    const personal = Object.entries(all).filter(([k, v]) => k in PERSONAL_COLUMNS && v !== undefined);
+    if (personal.length) {
+      const sets = personal.map(([k], i) => `${PERSONAL_COLUMNS[k]} = $${i + 2}${JSON_COLUMNS.has(k) ? "::jsonb" : ""}`);
+      const values = personal.map(([k, v]) => (JSON_COLUMNS.has(k) ? (v === null ? null : JSON.stringify(v)) : v));
+      await sql(`UPDATE users SET ${sets.join(", ")} WHERE id = $1`, [req.user.id, ...values]).catch((error) => {
+        if (error?.code === "42703") throw ApiError.serviceUnavailable("Family details cannot be saved yet. Please try again later.");
+        throw error;
+      });
+    }
     const updated = Object.keys(rest).length ? await UserModel.update(req.user.id, rest) : await UserModel.findById(req.user.id);
     if (bio !== undefined) await sql(`UPDATE users SET bio = $2 WHERE id = $1`, [req.user.id, bio || null]);
     if (socialLinks !== undefined) await sql(`UPDATE users SET social_links = $2::jsonb WHERE id = $1`, [req.user.id, JSON.stringify(cleanLinks(socialLinks))]);

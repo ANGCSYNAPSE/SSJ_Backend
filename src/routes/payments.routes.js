@@ -217,7 +217,7 @@ paymentsRouter.post(
     const plan = await planPayment(user, "registration", amount, points);
     const charge = plan ? plan.payable : amount;
 
-    // The receipt and notes mark this as a Shyam Jagat registration fee in the Razorpay dashboard,
+    // The receipt and notes mark this as a Shyam Jagat Foundation registration fee in the Razorpay dashboard,
     // and are what the webhook checks before it touches anything.
     const receipt = `SJ-REG-${user.id.slice(0, 8)}-${Date.now()}`;
     const order = await createRazorpayOrder({

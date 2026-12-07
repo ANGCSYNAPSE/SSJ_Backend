@@ -25,7 +25,7 @@ export async function setVerified(userIds, verified, adminId) {
               kind: "success",
               category: "registration",
               title: "Your account is verified",
-              message: "Our team has checked your details and verified your Shyam Jagat account. Thank you for being part of the community.",
+              message: "Our team has checked your details and verified your Shyam Jagat Foundation account. Thank you for being part of the community.",
               link: "/profile",
             }
           : {

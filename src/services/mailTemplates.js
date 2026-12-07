@@ -22,7 +22,7 @@ function layout({ preheader, title, bodyHtml }) {
     <tr><td align="center" style="padding:28px 12px;">
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:480px;background:#ffffff;border-radius:14px;border:1px solid #eadfcb;">
         <tr><td align="center" style="padding:26px 24px 0 24px;">
-          <div style="font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.2;font-weight:bold;color:#6b1f1f;">श्याम जगत</div>
+          <div style="font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.2;font-weight:bold;color:#6b1f1f;">श्याम जगत फाउंडेशन</div>
           <div style="font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:2px;color:#c8791a;margin-top:4px;">SHYAM JAGAT</div>
           <div style="height:2px;width:44px;background:#e87722;margin:16px auto 0 auto;"></div>
         </td></tr>
@@ -33,7 +33,7 @@ function layout({ preheader, title, bodyHtml }) {
       </table>
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:480px;">
         <tr><td align="center" style="padding:16px 12px 0 12px;font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#8a8580;">
-          Jai Shri Shyam 🙏<br>This is an automated message from Shyam Jagat. Please do not reply to it.
+          Jai Shri Shyam 🙏<br>This is an automated message from Shyam Jagat Foundation. Please do not reply to it.
         </td></tr>
       </table>
     </td></tr>
@@ -46,10 +46,10 @@ function layout({ preheader, title, bodyHtml }) {
 /** The code that lets someone choose a new password (forgot password). */
 export function passwordResetCodeEmail({ fullName, code, minutes }) {
   return {
-    subject: `${code} is your Shyam Jagat password reset code`,
+    subject: `${code} is your Shyam Jagat Foundation password reset code`,
     text: `Hi ${fullName},
 
-Your Shyam Jagat password reset code is ${code}.
+Your Shyam Jagat Foundation password reset code is ${code}.
 It works for ${minutes} minutes. Enter it on the forgot-password page to choose a new password.
 
 If you did not ask to reset your password, you can ignore this email: your password stays as it is. Never share this code with anyone.
@@ -73,10 +73,10 @@ Jai Shri Shyam`,
 
 export function signupOtpEmail({ fullName, code, minutes }) {
   return {
-    subject: `${code} is your Shyam Jagat verification code`,
+    subject: `${code} is your Shyam Jagat Foundation verification code`,
     text: `Hi ${fullName},
 
-Your Shyam Jagat verification code is ${code}.
+Your Shyam Jagat Foundation verification code is ${code}.
 It works for ${minutes} minutes. Enter it on the sign-up page to continue.
 
 If you did not try to sign up, you can ignore this email. Never share this code with anyone.
@@ -105,13 +105,13 @@ export function welcomeEmail({ fullName, paid, balance, receipt, siteUrl }) {
       ? `<p style="margin:14px 0 0;padding:12px 14px;background:#fff8ec;border-left:4px solid #e87722;font-size:14px;">A balance of <b>${rupees(balance)}</b> is still pending. You can pay it any time from your profile.</p>`
       : `<p style="margin:14px 0 0;padding:12px 14px;background:#f0fbf3;border-left:4px solid #16a34a;font-size:14px;">Your registration fee is paid in full. Thank you!</p>`;
   return {
-    subject: "Welcome to Shyam Jagat - your account is ready",
-    text: `Hi ${fullName},\n\nYour Shyam Jagat account is ready.\nPaid: ${rupees(paid)}${balance > 0 ? `\nBalance pending: ${rupees(balance)}` : ""}\nReceipt: ${receipt ?? "-"}\n\nSign in: ${siteUrl}/login\n\nJai Shri Shyam`,
+    subject: "Welcome to Shyam Jagat Foundation - your account is ready",
+    text: `Hi ${fullName},\n\nYour Shyam Jagat Foundation account is ready.\nPaid: ${rupees(paid)}${balance > 0 ? `\nBalance pending: ${rupees(balance)}` : ""}\nReceipt: ${receipt ?? "-"}\n\nSign in: ${siteUrl}/login\n\nJai Shri Shyam`,
     html: layout({
       preheader: "Your account is ready",
       title: "Welcome to the family 🙏",
       bodyHtml: `
-        <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Hi ${esc(fullName)}, your Shyam Jagat account is ready.</p>
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Hi ${esc(fullName)}, your Shyam Jagat Foundation account is ready.</p>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="6" style="font-size:14px;border-top:1px solid #ecd9b0;border-bottom:1px solid #ecd9b0;">
           <tr><td style="color:#8a8580;">Amount paid</td><td align="right"><b>${rupees(paid)}</b></td></tr>
           ${balance > 0 ? `<tr><td style="color:#8a8580;">Balance pending</td><td align="right"><b style="color:#dc2626;">${rupees(balance)}</b></td></tr>` : ""}
@@ -129,7 +129,7 @@ export function volunteerWelcomeEmail({ fullName, siteUrl }) {
     subject: "Welcome, volunteer - thank you for your time",
     text: `Hi ${fullName},
 
-Thank you for offering your time to Shyam Jagat. Your volunteer account is ready, and it is free.
+Thank you for offering your time to Shyam Jagat Foundation. Your volunteer account is ready, and it is free.
 Our team will look at your details and get in touch when seva begins in your area. Seva starts place by place, as volunteers and support allow.
 
 Sign in: ${siteUrl}/login
@@ -139,7 +139,7 @@ Jai Shri Shyam`,
       preheader: "Your volunteer account is ready",
       title: "Thank you for your time 🙏",
       bodyHtml: `
-        <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Hi ${esc(fullName)}, your Shyam Jagat volunteer account is ready. It is free.</p>
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Hi ${esc(fullName)}, your Shyam Jagat Foundation volunteer account is ready. It is free.</p>
         <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Our team will look at your details and get in touch when seva begins in your area. Seva starts place by place, as volunteers and support allow, so a call may take a little time.</p>
         <p style="margin:14px 0 0;padding:12px 14px;background:#fff8ec;border-left:4px solid #e87722;font-size:14px;">If you would like to become a member later, you can do so from your profile at any time. It is entirely your choice.</p>
         <p style="margin:22px 0 0;text-align:center;"><a href="${esc(siteUrl)}/login" style="display:inline-block;background:#e87722;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 28px;border-radius:10px;">Sign in</a></p>`,
@@ -155,7 +155,7 @@ const row = (label, value, strong = false) =>
 
 /** An invoice-style receipt for a registration-fee payment. */
 export function paymentReceiptEmail({ fullName, email, receiptNo, paidAt, amount, paymentRef, offline, note, total, paid, balance, siteUrl, supportEmail }) {
-  const method = offline ? `Recorded by the Shyam Jagat team${note ? ` (${note})` : ""}` : paymentRef ? `Online via Razorpay (${paymentRef})` : "Online via Razorpay";
+  const method = offline ? `Recorded by the Shyam Jagat Foundation team${note ? ` (${note})` : ""}` : paymentRef ? `Online via Razorpay (${paymentRef})` : "Online via Razorpay";
   return {
     subject: `Payment receipt ${receiptNo} - ${rupees(amount)} received`,
     text: `Hi ${fullName},
@@ -209,7 +209,7 @@ export function donationReceiptEmail({ donorName, receiptNo, paidAt, amount, cau
     subject: `Thank you for your donation of ${rupees(amount)} - receipt ${receiptNo}`,
     text: `Dear ${donorName},
 
-Thank you for your generous donation to Shyam Jagat. Your seva makes a real difference.
+Thank you for your generous donation to Shyam Jagat Foundation. Your seva makes a real difference.
 
 DONATION RECEIPT
 Receipt no: ${receiptNo}
@@ -242,13 +242,13 @@ Jai Shri Shyam`,
 /** Tells a member a refund has been started (or recorded, for a payment taken outside Razorpay). */
 export function refundEmail({ fullName, amount, refundId, paid, balance, manual, siteUrl, supportEmail }) {
   const how = manual
-    ? "The Shyam Jagat team has recorded this refund. The money is returned to you directly by the team, using the way you paid us."
+    ? "The Shyam Jagat Foundation team has recorded this refund. The money is returned to you directly by the team, using the way you paid us."
     : "The money is going back to the same card, UPI or bank account you paid from. It usually reaches you within 5 to 7 working days, depending on your bank.";
   return {
-    subject: `Your Shyam Jagat refund of ${rupees(amount)} has been started`,
+    subject: `Your Shyam Jagat Foundation refund of ${rupees(amount)} has been started`,
     text: `Hi ${fullName},
 
-A refund of ${rupees(amount)} has been started for your Shyam Jagat registration fee.
+A refund of ${rupees(amount)} has been started for your Shyam Jagat Foundation registration fee.
 ${how}
 ${refundId ? `Refund reference: ${refundId}\n` : ""}
 Registration fee paid now: ${rupees(paid)}${balance > 0 ? `\nBalance still to pay: ${rupees(balance)}` : ""}
@@ -310,7 +310,7 @@ Reply to this email to answer ${name} directly.`,
 
 export function passwordResetEmail({ fullName, resetUrl, minutes }) {
   return {
-    subject: "Reset your Shyam Jagat password",
+    subject: "Reset your Shyam Jagat Foundation password",
     text: `Hi ${fullName},\n\nUse the link below to set a new password. It expires in ${minutes} minutes.\n\n${resetUrl}\n\nIf you didn't request this, you can ignore this email.`,
     html: layout({
       preheader: "Reset your password",
@@ -326,14 +326,14 @@ export function passwordResetEmail({ fullName, resetUrl, minutes }) {
 /** Tells the owner of an account that its sign-in details just changed, so a change they did not make is noticed. */
 export function securityNoticeEmail({ fullName, what, detail }) {
   return {
-    subject: `Your Shyam Jagat ${what} was changed`,
-    text: `Hi ${fullName},\n\nYour Shyam Jagat ${what} was just changed${detail ? ` (${detail})` : ""}.\n\nIf this was you, there is nothing to do. If it was not, contact the Shyam Jagat team straight away.\n\nJai Shri Shyam`,
+    subject: `Your Shyam Jagat Foundation ${what} was changed`,
+    text: `Hi ${fullName},\n\nYour Shyam Jagat Foundation ${what} was just changed${detail ? ` (${detail})` : ""}.\n\nIf this was you, there is nothing to do. If it was not, contact the Shyam Jagat Foundation team straight away.\n\nJai Shri Shyam`,
     html: layout({
       preheader: `Your ${what} was changed`,
       title: `Your ${what} was changed`,
       bodyHtml: `
-        <p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#595656;text-align:center;">Hi ${esc(fullName)}, your Shyam Jagat ${esc(what)} was just changed${detail ? ` (${esc(detail)})` : ""}.</p>
-        <p style="margin:0;padding:12px 14px;background:#fff7ea;border:1px solid #f0d9ad;border-radius:10px;font-size:13px;line-height:1.6;color:#6b4a1f;text-align:center;">If this was you, there is nothing to do. If it was not, contact the Shyam Jagat team straight away.</p>`,
+        <p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#595656;text-align:center;">Hi ${esc(fullName)}, your Shyam Jagat Foundation ${esc(what)} was just changed${detail ? ` (${esc(detail)})` : ""}.</p>
+        <p style="margin:0;padding:12px 14px;background:#fff7ea;border:1px solid #f0d9ad;border-radius:10px;font-size:13px;line-height:1.6;color:#6b4a1f;text-align:center;">If this was you, there is nothing to do. If it was not, contact the Shyam Jagat Foundation team straight away.</p>`,
     }),
   };
 }
