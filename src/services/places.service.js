@@ -1,0 +1,108 @@
+import { sql } from "../config/database.js";
+import { listBodies, pathOf } from "./teams.service.js";
+
+/**
+ * Where people live, placed in the National Team's tree (country → state → district → town, as far as the tree goes), from
+ * their profile: the "City, State" they gave and their address. "Court Road, Purola, Uttarkashi" with the state Uttarakhand
+ * puts someone in Uttarkashi district (and in Purola, once Purola is added under it as a town). Used to count how many people
+ * each place has, everyone below it included, and to show a person their own place.
+ */
+
+/** "Court Road, Purola-Uttarkashi" -> " court road purola uttarkashi " (spaces at both ends, for whole-word matching). */
+export const wordsOf = (text) =>
+  ` ${String(text ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()} `;
+
+const STATE = /state|union territory/i;
+
+/** The National Team's tree, ready for matching: its root, its states, and every place under each state. Pure. */
+export function placeIndex(bodies) {
+  const root = bodies.find((b) => b.team === "national" && !b.parentId);
+  if (!root) return null;
+  const kids = new Map();
+  for (const b of bodies) if (b.parentId) kids.set(b.parentId, [...(kids.get(b.parentId) ?? []), b]);
+  // states may sit straight under the country or under a grouping ("States", "Union Territories")
+  const near = (kids.get(root.id) ?? []).flatMap((c) => [c, ...(kids.get(c.id) ?? [])]);
+  const states = near.filter((b) => STATE.test(b.type ?? ""));
+  const below = (id, depth = 1) => (kids.get(id) ?? []).flatMap((c) => [{ body: c, depth, words: wordsOf(c.name) }, ...below(c.id, depth + 1)]);
+  return {
+    root,
+    bodies,
+    states: (states.length ? states : near).map((s) => ({ body: s, words: wordsOf(s.name), places: below(s.id) })),
+  };
+}
+
+/** The deepest place whose name is in `text` (whole words), or null. */
+const deepestIn = (places, text) =>
+  places.filter((p) => p.words.trim() && text.includes(p.words)).sort((a, b) => b.depth - a.depth || b.words.length - a.words.length)[0] ?? null;
+
+/**
+ * The place a person belongs to: the deepest body in the tree their profile names, or null. The state comes from "City, State"
+ * (or, failing that, from the address). Below it, the address is looked at first (it says the most: "Purola, Uttarkashi"), then
+ * the city. With no state at all, a district named in the address counts when only one state has it. Pure.
+ */
+export function placeOf({ location, address }, index) {
+  if (!index) return null;
+  const parts = String(location ?? "")
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const stateText = wordsOf(parts.length > 1 ? parts[parts.length - 1] : parts[0] ?? "");
+  const cityText = wordsOf(parts.length > 1 ? parts.slice(0, -1).join(" ") : "");
+  const addressText = wordsOf(address);
+  const everything = wordsOf(`${location ?? ""} ${address ?? ""}`);
+
+  const state =
+    index.states.find((s) => s.words === stateText) ??
+    index.states.find((s) => s.words.trim() && stateText.includes(s.words)) ??
+    index.states.find((s) => s.words.trim() && everything.includes(s.words));
+  if (state) return (deepestIn(state.places, addressText) ?? deepestIn(state.places, cityText) ?? deepestIn(state.places, stateText))?.body ?? state.body;
+
+  // no state given: a place named in the address or city, if it is in only one state
+  const found = index.states.map((s) => deepestIn(s.places, everything)).filter(Boolean);
+  return found.length === 1 ? found[0].body : null;
+}
+
+/** How many people each place has, everyone below it included: { [bodyId]: n }. Pure. */
+export function countPlaces(people, index) {
+  const counts = {};
+  if (!index) return counts;
+  for (const person of people) {
+    const place = placeOf(person, index);
+    if (!place) continue;
+    for (const b of pathOf(index.bodies, place.id)) counts[b.id] = (counts[b.id] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/* the counts change slowly and every visitor asks for them: worked out at most every five minutes */
+const TTL = 5 * 60 * 1000;
+let cached = null;
+
+async function loadIndex() {
+  return placeIndex(await listBodies());
+}
+
+/** Everyone's places, counted. Accounts that are deleted, blocked or the team's own (admins) are not counted. */
+export async function placeCounts() {
+  if (cached && cached.until > Date.now()) return cached.value;
+  const [index, people] = await Promise.all([
+    loadIndex(),
+    sql(`SELECT location, to_jsonb(u) ->> 'address' AS address FROM users u WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'`),
+  ]);
+  const value = { counts: countPlaces(people, index), total: people.length };
+  cached = { value, until: Date.now() + TTL };
+  return value;
+}
+
+/** A signed-in person's own place: the path from the country down to it (ids), or an empty path when nothing matches. */
+export async function myPlace(userId) {
+  const [user] = await sql(`SELECT location, to_jsonb(u) ->> 'address' AS address FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL`, [userId]);
+  if (!user) return { path: [] };
+  const index = await loadIndex();
+  const place = placeOf(user, index);
+  return { path: place ? pathOf(index.bodies, place.id).map((b) => b.id) : [] };
+}

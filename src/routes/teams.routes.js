@@ -51,6 +51,7 @@ import {
   waiveChange,
 } from "../services/teamPayments.service.js";
 import { rowToEntity } from "../db/sqlRepository.js";
+import { myPlace, placeCounts } from "../services/places.service.js";
 import {
   applySchema,
   bodySchema,
@@ -100,6 +101,15 @@ import {
  *     tags: [Teams]
  *     summary: My applications and appointments, what I owe, my payments, and who I work with and report to
  *     security: [{ bearerAuth: [] }]
+ * /api/v1/teams/places:
+ *   get:
+ *     tags: [Teams]
+ *     summary: "How many people live in each place, from their profiles: { counts: { [bodyId]: n }, total }"
+ * /api/v1/teams/my-place:
+ *   get:
+ *     tags: [Teams]
+ *     summary: "My own place in the National Team's tree, from my profile: { path: [bodyId] }"
+ *     security: [{ bearerAuth: [] }]
  * /api/v1/admin/teams/register:
  *   post:
  *     tags: [Teams]
@@ -136,6 +146,22 @@ teamsRouter.get(
       sendSuccess(res, { data: { ready: false, teams: [], bodies: [], plans: [], bodyTypes: rules.bodyTypes } });
     }
   }),
+);
+
+// how many people live in each place (from their profiles), everyone below it included
+teamsRouter.get(
+  "/places",
+  run(async (_req, res) => {
+    res.set("Cache-Control", "public, max-age=300");
+    sendSuccess(res, { data: await placeCounts() });
+  }),
+);
+
+// the signed-in person's own place in the National Team's tree, from their profile
+teamsRouter.get(
+  "/my-place",
+  requireAuth,
+  run(async (req, res) => sendSuccess(res, { data: await myPlace(req.user.id) })),
 );
 
 teamsRouter.get(
