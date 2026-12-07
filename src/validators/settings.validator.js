@@ -41,5 +41,7 @@ export const siteSettingsSchema = z
       })
       .strict()
       .optional(),
+    // the design of the members' certificate of appreciation (the website shows only this one)
+    certificate: z.object({ design: z.enum(["shyam", "royal", "sapphire", "emerald", "golden", "temple"]) }).strict().optional(),
   })
   .strict();

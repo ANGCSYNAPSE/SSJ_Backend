@@ -23,7 +23,12 @@ export const DEFAULTS = {
     liveUrl: "https://www.youtube.com/channel/UCT-3fEwrrxlwMrWgMvoqt-w/live",
     channelUrl: "https://www.youtube.com/@ShriShyamDarshan",
   },
+  // The one design every member's certificate of appreciation is drawn in (they do not choose it). "sapphire" = Royal Blue.
+  certificate: { design: "sapphire" },
 };
+
+/** The certificate designs the website can draw. */
+export const CERTIFICATE_DESIGNS = ["shyam", "royal", "sapphire", "emerald", "golden", "temple"];
 
 /** Fills in what was never saved, one section at a time, so a new setting has its default for an older saved value. */
 function withDefaults(value) {
@@ -58,11 +63,12 @@ export async function saveSiteSettings(patch, adminId) {
 
 /** What the website may read: everything here is shown publicly anyway. */
 export function publicView(settings) {
-  const { organisation, social, announcement, darshan } = settings;
+  const { organisation, social, announcement, darshan, certificate } = settings;
   return {
     organisation,
     social,
     announcement: announcement.enabled && announcement.text.trim() ? announcement : null,
     darshan,
+    certificate: { design: CERTIFICATE_DESIGNS.includes(certificate?.design) ? certificate.design : DEFAULTS.certificate.design },
   };
 }
