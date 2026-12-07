@@ -3,15 +3,18 @@ import { z } from "zod";
 const points = z.number().int().min(0).max(100_000);
 
 /**
- * The admin's referral rules. levelPoints[0] is level 1 (whoever owns the code); [50] alone means only the direct referrer
- * earns. masterPercent: the main account's share of every registration, as a percentage of the level-1 reward.
+ * The admin's referral rules. levelPoints[0] is level 1 (whoever owns the code); the levels above earn uplinePercents of it. masterPercent: the main account's share of every registration, as a percentage of the level-1 reward.
  */
 export const referralRulesSchema = z
   .object({
     welcomePoints: points,
     referralBonusPoints: points,
     levelPoints: z.array(points).min(1, "Give at least the points for level 1.").max(50),
-    deeperPoints: points,
+    // the levels above the referrer, as a percentage of the direct reward: [level 2, level 3, ...], then every level after
+    uplinePercents: z.array(z.number().min(0).max(100)).max(49).optional(),
+    deeperPercent: z.number().min(0).max(100).optional(),
+    // older admin panels send points per level instead (turned into percentages on save)
+    deeperPoints: points.optional(),
     milestoneBasis: z.enum(["network", "direct"]),
     rootUserId: z.string().uuid().nullable().optional(),
     masterPercent: z.number().min(0).max(100),

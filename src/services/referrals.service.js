@@ -15,28 +15,51 @@ const RULES_KEY = "referral_rules";
 const DEPTH = 10000;
 
 /**
- * welcomePoints: every new account, with or without a code.
- * referralBonusPoints: added on top for joining with someone's code (so a referred person gets 50 + 50 = 100).
- * levelPoints: what each level above a new person earns; [50] = only the direct referrer (the code's owner) earns.
+ * welcomePoints: every new account, with or without a code (someone who comes straight to the website gets only this).
+ * referralBonusPoints: added on top for joining with someone's code (so a referred person gets 25 + 25 = 50).
+ * levelPoints[0]: what the direct referrer (the code's owner) earns, 100. The levels above are a percentage of it:
+ * uplinePercents[0] for level 2 (the referrer's own referrer), [1] for level 3, ..., and deeperPercent for every level after
+ * the list, so the reward climbs the chain all the way to the top. levelPoints and deeperPoints are worked out from these.
  * rootUserId: the main (master) account, Shyam Jagat Foundation's own. It sits at the top of the whole tree: everyone who joined without
  * a code is placed directly under it, so every person is somewhere below it. null = the first full admin.
  * masterPercent: the main account's platform reward for every registration anywhere in the tree, as a percentage of the
- * direct referral reward (10% of 50 = 5 points). It is paid whatever the depth, and also when the main account's own code
+ * direct referral reward (10% of 100 = 10 points). It is paid whatever the depth, and also when the main account's own code
  * was used (then it earns this instead of the ordinary referral reward).
  * codeOffers: the "offer" numbers a member may put at the end of their code (at most 3, e.g. [100, 300]). Whoever joins with
  * ROHIT300 gets 300 points as their referral bonus instead of referralBonusPoints, and the main account gets masterPercent of
  * those 300 (instead of masterPercent of the direct reward). A code may end in a number only if it is one of these.
  */
 export const DEFAULT_RULES = {
-  welcomePoints: 50,
-  referralBonusPoints: 50,
+  welcomePoints: 25,
+  referralBonusPoints: 25,
   levelPoints: [REFERRAL_POINTS],
+  uplinePercents: [],
+  deeperPercent: 0,
   deeperPoints: 0,
   milestoneBasis: "network",
   rootUserId: null,
   masterPercent: 10,
   codeOffers: [100, 300],
 };
+
+/** A percentage of the direct reward, as whole points. */
+const share = (direct, percent) => Math.round((direct * percent) / 100);
+const percentOk = (n) => Number.isFinite(n) && n >= 0 && n <= 100;
+
+/**
+ * The upline percentages from what is stored. Rules saved before percentages kept points per level ([100, 10, 5], 1 deeper):
+ * those are turned into the same percentages of the direct reward, so nothing changes until the admin saves again.
+ */
+export function uplinePercentsOf(value, direct) {
+  if (Array.isArray(value.uplinePercents)) {
+    const list = value.uplinePercents.map(Number).filter(percentOk).slice(0, 49);
+    const deeper = Number(value.deeperPercent);
+    return { uplinePercents: list, deeperPercent: percentOk(deeper) ? deeper : 0 };
+  }
+  const old = Array.isArray(value.levelPoints) ? value.levelPoints.slice(1).map((n) => Math.max(0, Number(n) || 0)) : [];
+  const asPercent = (n) => (direct > 0 ? Math.min(100, Math.round((n * 10000) / direct) / 100) : 0);
+  return { uplinePercents: old.map(asPercent), deeperPercent: asPercent(Math.max(0, Number(value.deeperPoints) || 0)) };
+}
 
 /** The admin's offer numbers, cleaned: whole, positive, different, smallest first, at most 3. */
 const cleanOffers = (list) =>
@@ -69,17 +92,25 @@ export const pointsAt = (rules, level) => (level <= rules.levelPoints.length ? r
 
 export async function readRules() {
   const [row] = await sql(`SELECT value FROM app_settings WHERE key = $1`, [RULES_KEY]).catch(() => []);
-  const value = row?.value ?? {};
+  return rulesFrom(row?.value ?? {});
+}
+
+/** The rules from a stored value (anything missing takes its default), with the points per level worked out. Pure. */
+export function rulesFrom(value) {
   const int = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
   const percent = Number(value.masterPercent);
+  const direct = Array.isArray(value.levelPoints) && value.levelPoints.length ? Math.max(0, Number(value.levelPoints[0]) || 0) : DEFAULT_RULES.levelPoints[0];
+  const upline = uplinePercentsOf(value, direct);
   const rules = {
     welcomePoints: int(value.welcomePoints, DEFAULT_RULES.welcomePoints),
     referralBonusPoints: int(value.referralBonusPoints, DEFAULT_RULES.referralBonusPoints),
-    levelPoints: Array.isArray(value.levelPoints) && value.levelPoints.length ? value.levelPoints.map((n) => Math.max(0, Number(n) || 0)) : DEFAULT_RULES.levelPoints,
-    deeperPoints: int(value.deeperPoints, DEFAULT_RULES.deeperPoints),
+    ...upline,
+    // worked out from the percentages: what each level above the referrer earns, in points
+    levelPoints: [direct, ...upline.uplinePercents.map((p) => share(direct, p))],
+    deeperPoints: share(direct, upline.deeperPercent),
     milestoneBasis: value.milestoneBasis === "direct" ? "direct" : "network",
     rootUserId: typeof value.rootUserId === "string" && value.rootUserId ? value.rootUserId : null,
-    masterPercent: Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : DEFAULT_RULES.masterPercent,
+    masterPercent: percentOk(percent) ? percent : DEFAULT_RULES.masterPercent,
     codeOffers: cleanOffers(value.codeOffers) ?? DEFAULT_RULES.codeOffers,
   };
   // worked out, for the pages that show them: what a referred person gets in all, and what the main account gets each time
@@ -174,6 +205,11 @@ export async function welcomeToNetwork(userId) {
 export async function saveRules(rules, adminId) {
   // an older admin panel does not send the offers: keep the ones already set
   if (!Array.isArray(rules.codeOffers)) rules = { ...rules, codeOffers: (await readRules()).codeOffers };
+  // an older admin panel sends points per level instead of percentages: turn them into percentages of the direct reward
+  const direct = rules.levelPoints[0];
+  const upline = uplinePercentsOf(rules, direct);
+  const { deeperPoints: _deeper, ...rest } = rules;
+  rules = { ...rest, ...upline, levelPoints: [direct] };
   await sql(
     `INSERT INTO app_settings (key, value, updated_by, updated_at) VALUES ($1, $2::jsonb, $3, NOW())
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,

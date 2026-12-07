@@ -5,10 +5,16 @@ import assert from "node:assert/strict";
 const { planRedemption, DEFAULT_CONFIG, TYPE_OF } = await import("../../src/services/wallet.service.js");
 const v = await import("../../src/validators/wallet.validator.js");
 
-const config = { ...DEFAULT_CONFIG, services: { seva: { enabled: true, maxPercent: 100 }, registration: { enabled: true, maxPercent: 100 } } };
+// worked at 10 points a rupee, so the rounding is tested too; the default is 1 point = ₹1
+const config = { ...DEFAULT_CONFIG, pointsPerRupee: 10, services: { seva: { enabled: true, maxPercent: 100 }, registration: { enabled: true, maxPercent: 100 } } };
 const plan = (price, available, wanted = null, cfg = config, service = "seva") => planRedemption({ price, available, wanted, config: cfg, service });
 
 describe("points discount (10 points = ₹1)", () => {
+  it("by default 1 point is ₹1: ₹1100 with 200 points → ₹200 off", () => {
+    assert.equal(DEFAULT_CONFIG.pointsPerRupee, 1);
+    const p = plan(1100, 200, null, { ...config, pointsPerRupee: DEFAULT_CONFIG.pointsPerRupee });
+    assert.deepEqual([p.points, p.discount, p.payable], [200, 200, 900]);
+  });
   it("₹1100 with 200 points → ₹20 off, ₹1080 to pay", () => {
     const p = plan(1100, 200);
     assert.equal(p.points, 200);

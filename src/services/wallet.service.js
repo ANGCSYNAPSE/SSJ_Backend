@@ -29,12 +29,12 @@ export const SERVICES = {
 };
 
 /**
- * pointsPerRupee: 10 points = ₹1. minPoints: the fewest points that can be used at once. maxPointsPerOrder: the most on one
+ * pointsPerRupee: 1 point = ₹1. minPoints: the fewest points that can be used at once. maxPointsPerOrder: the most on one
  * payment. reserveMinutes: how long points stay held for an unfinished payment. services: per service, whether points can be
  * used and the largest share of its price they may cover.
  */
 export const DEFAULT_CONFIG = {
-  pointsPerRupee: 10,
+  pointsPerRupee: 1,
   minPoints: 10,
   maxPointsPerOrder: 10_000,
   reserveMinutes: 30,

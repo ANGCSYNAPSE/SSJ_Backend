@@ -6,8 +6,8 @@ import { isVolunteerOnly } from "../services/access.service.js";
  * What one successful referral is worth: the person who owns the code earns REFERRAL_POINTS, and the new person who used it
  * earns WELCOME_POINTS. Each row keeps the points it gave, so changing these never rewrites history.
  */
-export const REFERRAL_POINTS = 50;
-export const WELCOME_POINTS = 100;
+export const REFERRAL_POINTS = 100;
+export const WELCOME_POINTS = 50;
 
 const CODE = /^[A-Z0-9]{4,20}$/;
 
