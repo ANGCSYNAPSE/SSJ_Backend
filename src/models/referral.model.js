@@ -9,7 +9,7 @@ import { isVolunteerOnly } from "../services/access.service.js";
 export const REFERRAL_POINTS = 50;
 export const WELCOME_POINTS = 100;
 
-const CODE = /^[A-Z0-9]{5,12}$/;
+const CODE = /^[A-Z0-9]{4,20}$/;
 
 /** "sj-ab12 cd" -> "SJAB12CD"; null when it cannot be a code at all. */
 export function normaliseCode(value) {
@@ -37,6 +37,7 @@ export async function ownerIdOf(code) {
   try {
     const [row] = await sql(
       `SELECT id FROM users WHERE referral_code = $1
+       UNION ALL SELECT id FROM users WHERE referral_code_2 = $1
        UNION ALL SELECT user_id FROM referral_code_aliases WHERE code = $1
        LIMIT 1`,
       [code],
@@ -44,6 +45,16 @@ export async function ownerIdOf(code) {
     return row?.id ?? null;
   } catch (error) {
     if (!isMissingSchema(error)) throw error;
+    // before migration 072 there is no second code
+    try {
+      const [row] = await sql(
+        `SELECT id FROM users WHERE referral_code = $1 UNION ALL SELECT user_id FROM referral_code_aliases WHERE code = $1 LIMIT 1`,
+        [code],
+      );
+      return row?.id ?? null;
+    } catch (again) {
+      if (!isMissingSchema(again)) throw again;
+    }
     const [row] = await sql(`SELECT id FROM users WHERE referral_code = $1`, [code]);
     return row?.id ?? null;
   }

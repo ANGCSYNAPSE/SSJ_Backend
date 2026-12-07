@@ -15,7 +15,6 @@ import {
   branch,
   changeCode,
   checkCode,
-  CODE_CHANGES,
   ledgerOf,
   listMilestones,
   overview,
@@ -194,10 +193,10 @@ referralMeRouter.patch(
   noVolunteerOnly,
   validate(changeCodeSchema),
   asyncHandler(async (req, res) => {
-    const result = await changeCode(req.user.id, req.validated.code);
+    const result = await changeCode(req.user.id, req.validated.code, { slot: req.validated.slot ?? 1 });
     sendSuccess(res, {
-      message: "Your referral code is changed. Your old code and links still work.",
-      data: { ...result, link: linkFor(result.code), limit: CODE_CHANGES },
+      message: "Your referral code is saved. Your old code and links still work.",
+      data: { ...result, link: linkFor(result.code) },
     });
   }),
 );
@@ -306,7 +305,7 @@ adminReferralsRouter.patch(
   "/:userId/code",
   validate(changeCodeSchema),
   asyncHandler(async (req, res) => {
-    const result = await changeCode(needId(req.params.userId), req.validated.code, { adminId: req.user.id });
+    const result = await changeCode(needId(req.params.userId), req.validated.code, { adminId: req.user.id, slot: req.validated.slot ?? 1 });
     sendSuccess(res, { message: `Code changed to ${result.code}. The old code still works.`, data: { ...result, link: linkFor(result.code) } });
   }),
 );

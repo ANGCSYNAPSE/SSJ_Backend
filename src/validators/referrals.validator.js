@@ -29,7 +29,7 @@ export const referralRulesSchema = z
   .transform(({ joinerPoints: _joiner, rootPoints: _root, ...rules }) => rules);
 
 /** A code a person chooses for themselves. */
-export const changeCodeSchema = z.object({ code: z.string().trim().min(1, "Enter a code.").max(20) }).strict();
+export const changeCodeSchema = z.object({ code: z.string().trim().min(1, "Enter a code.").max(30), slot: z.union([z.literal(1), z.literal(2)]).optional() }).strict();
 
 export const adjustPointsSchema = z
   .object({

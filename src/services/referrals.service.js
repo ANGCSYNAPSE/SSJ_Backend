@@ -49,7 +49,11 @@ export const trailingNumber = (code) => {
 };
 
 /** The offer a code carries while the admin runs it: ROHIT300 -> 300 when 300 is one of the offers; otherwise null. */
+/** Offer codes (ROHIT300) are paused until phase two: no code carries an offer, and any code may end in a number. */
+export const OFFERS_PAUSED = true;
+
 export const offerOf = (code, rules) => {
+  if (OFFERS_PAUSED) return null;
   const n = trailingNumber(code);
   return n !== null && (rules.codeOffers ?? []).includes(n) ? n : null;
 };
@@ -511,6 +515,8 @@ export async function summaryFor(userId, { forAdmin = false } = {}) {
       isMain,
       // the offer their code carries now (ROHIT300 -> 300), shown on their code card
       codeOffer: offerOf(base.code, rules),
+      secondCode: (await codesOf(userId)).secondCode ?? null,
+      offersPaused: OFFERS_PAUSED,
       pointsPerReferral: pointsAt(rules, 1),
       welcomePoints: rules.joinerPoints,
       network,
@@ -893,76 +899,64 @@ export async function recalculate(adminId) {
 
 /** Codes nobody may choose: they could be mistaken for the organisation or for a test. */
 const RESERVED = /^(ADMIN|ADMINISTRATOR|SHYAMJAGAT|SHYAM|SHRISHYAM|SJADMIN|SUPPORT|HELP|OFFICIAL|TEST|NULL|UNDEFINED|REFERRAL|REFER)$/;
-/** How often a person may change their own code (the admin is not limited). */
-export const CODE_CHANGES = { max: 3, days: 30 };
+/** Each person may hold two codes of their own at once: slot 1 (the main one) and slot 2. */
+export const CODE_SLOTS = [1, 2];
+
+/** The person's codes now: { code, secondCode } (secondCode null before migration 072 or when not chosen). */
+async function codesOf(userId) {
+  try {
+    const [row] = await sql(`SELECT referral_code, referral_code_2 FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId]);
+    return row ? { code: row.referral_code, secondCode: row.referral_code_2 ?? null, found: true } : { found: false };
+  } catch (error) {
+    if (!isMissingSchema(error)) throw error;
+    const [row] = await sql(`SELECT referral_code FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId]);
+    return row ? { code: row.referral_code, secondCode: null, found: true, noSecond: true } : { found: false };
+  }
+}
 
 /**
- * Whether `userId` may take `wanted` as their code. Returns { code, available, message }. Their own old codes may be taken
- * back; anyone else's code, today's or old, may not.
+ * Whether `userId` may take `wanted` as a code. Returns { code, available, message }. Any 4 to 20 letters and numbers will
+ * do (a name, a mobile number). Their own old codes may be taken back; anyone else's code, today's or old, may not.
  */
 export async function checkCode(userId, wanted) {
   const code = String(wanted ?? "").toUpperCase().replace(/[\s-]+/g, "");
   const no = (message) => ({ code, available: false, message });
-  if (!/^[A-Z0-9]{5,12}$/.test(code)) return no("Use 5 to 12 letters and numbers (no spaces or symbols).");
-  if (!/[A-Z]/.test(code)) return no("Use at least one letter.");
+  if (!/^[A-Z0-9]{4,20}$/.test(code)) return no("Use 4 to 20 letters or numbers (no spaces or symbols).");
   if (RESERVED.test(code)) return no("This code is kept for Shyam Jagat Foundation. Please choose another.");
-  if (normaliseCode(code) !== code) return no("Use 5 to 12 letters and numbers.");
-  const [me] = await sql(`SELECT referral_code FROM users WHERE id = $1`, [userId]);
-  if (me?.referral_code === code) return no("This is already your code.");
+  if (normaliseCode(code) !== code) return no("Use 4 to 20 letters or numbers.");
+  const mine = await codesOf(userId);
+  if (mine.code === code || mine.secondCode === code) return no("This is already one of your codes.");
   const owner = await ownerIdOf(code);
   if (owner && owner !== userId) return no("Someone already has this code. Please try another.");
-  // a number at the end promises points to whoever joins, so it must be one of the admin's offers (an own old code is fine)
-  const rules = await readRules();
-  const ending = /[0-9]+$/.exec(code)?.[0];
-  const offer = offerOf(code, rules);
-  if (ending && !offer && owner !== userId) {
-    const list = rules.codeOffers.join(" or ");
-    return no(
-      list
-        ? `A code can end in a number only when it is an offer: ${list} (for example ${code.replace(/[0-9]+$/, "")}${rules.codeOffers[0]}).`
-        : "A code cannot end in a number just now. Put the number somewhere else, or leave it out.",
-    );
-  }
-  return {
-    code,
-    available: true,
-    offer,
-    message: offer ? `This code is free. Whoever joins with it gets ${offer} points.` : "This code is free.",
-  };
+  return { code, available: true, offer: null, message: "This code is free." };
 }
 
-/** Changes a person's referral code. Their old code keeps working for them. `adminId` set = done by the admin (no limit). */
-export async function changeCode(userId, wanted, { adminId = null } = {}) {
+/**
+ * Sets one of a person's two codes (`slot` 1 = the main code, 2 = the second). The code it replaces keeps working for them.
+ * No limit on how often. `adminId` set = done by the admin.
+ */
+export async function changeCode(userId, wanted, { adminId = null, slot = 1 } = {}) {
   const check = await checkCode(userId, wanted);
   if (!check.available) throw ApiError.badRequest(check.message, [{ field: "code", message: check.message }]);
-  if (!adminId) {
-    const [{ n }] = await sql(
-      `SELECT COUNT(*)::int AS n FROM referral_code_aliases WHERE user_id = $1 AND retired_at > NOW() - ($2 || ' days')::interval`,
-      [userId, String(CODE_CHANGES.days)],
-    );
-    if (n >= CODE_CHANGES.max) {
-      throw ApiError.badRequest(`You can change your code ${CODE_CHANGES.max} times in ${CODE_CHANGES.days} days. Please try again later.`, [
-        { field: "code", message: "Too many changes for now." },
-      ]);
-    }
-  }
-  const [me] = await sql(`SELECT referral_code FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId]);
-  if (!me) throw ApiError.notFound("This account was not found.");
+  const me = await codesOf(userId);
+  if (!me.found) throw ApiError.notFound("This account was not found.");
+  if (slot === 2 && me.noSecond) throw ApiError.serviceUnavailable("The database needs its update first: run `npm run migrate` on the backend.");
+  const column = slot === 2 ? "referral_code_2" : "referral_code";
+  const before = slot === 2 ? me.secondCode : me.code;
   try {
     await sql.transaction([
-      // the old code stays theirs: links and QR codes already shared still work
-      ...(me.referral_code
-        ? [sql(`INSERT INTO referral_code_aliases (code, user_id) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING`, [me.referral_code, userId])]
-        : []),
+      // the code it replaces stays theirs: links and QR codes already shared still work
+      ...(before ? [sql(`INSERT INTO referral_code_aliases (code, user_id) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING`, [before, userId])] : []),
       // taking one of their own old codes back
       sql(`DELETE FROM referral_code_aliases WHERE code = $1 AND user_id = $2`, [check.code, userId]),
-      sql(`UPDATE users SET referral_code = $1 WHERE id = $2`, [check.code, userId]),
+      sql(`UPDATE users SET ${column} = $1 WHERE id = $2`, [check.code, userId]),
     ]);
   } catch (error) {
     if (error?.code === "23505") throw ApiError.conflict("Someone just took this code. Please try another.", [{ field: "code", message: "Taken." }]);
     if (isMissingSchema(error)) throw ApiError.serviceUnavailable("The database needs its update first: run `npm run migrate` on the backend.");
     throw error;
   }
-  await audit(adminId ?? userId, "referral.code", userId, { from: me.referral_code, to: check.code, byAdmin: Boolean(adminId) });
-  return { code: check.code, previous: me.referral_code };
+  const old = { referral_code: before };
+  await audit(adminId ?? userId, "referral.code", userId, { slot, from: old.referral_code, to: check.code, byAdmin: Boolean(adminId) });
+  return { code: check.code, slot, previous: old.referral_code };
 }

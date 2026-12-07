@@ -12,5 +12,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS occupation TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS marital_status TEXT CHECK (marital_status IN ('single', 'married', 'widowed', 'other'));
 ALTER TABLE users ADD COLUMN IF NOT EXISTS spouse JSONB;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS children JSONB NOT NULL DEFAULT '[]'::jsonb;
+-- WhatsApp: on the account's mobile number (the default), or on another number given here.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS whatsapp_same BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS whatsapp TEXT CHECK (whatsapp IS NULL OR whatsapp ~ '^[0-9]{10}$');
 -- Which side of the profile card the photo sits on.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS card_layout TEXT NOT NULL DEFAULT 'left' CHECK (card_layout IN ('left', 'right'));

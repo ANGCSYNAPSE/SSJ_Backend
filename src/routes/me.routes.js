@@ -52,8 +52,10 @@ const personalFields = {
   spouse: person.extend({ mobile: z.string().trim().regex(/^\d{10}$/, "Enter a 10-digit mobile number.").nullable().optional().or(z.literal("").transform(() => null)) }).nullable().optional(),
   children: z.array(person).max(12).optional(),
   cardLayout: z.enum(["left", "right"]).optional(),
+  whatsappSame: z.boolean().optional(),
+  whatsapp: z.string().trim().regex(/^\d{10}$/, "Enter a 10-digit WhatsApp number.").nullable().optional().or(z.literal("").transform(() => null)),
 };
-const PERSONAL_COLUMNS = { dateOfBirth: "date_of_birth", anniversary: "anniversary", gender: "gender", occupation: "occupation", maritalStatus: "marital_status", spouse: "spouse", children: "children", cardLayout: "card_layout" };
+const PERSONAL_COLUMNS = { dateOfBirth: "date_of_birth", anniversary: "anniversary", gender: "gender", occupation: "occupation", maritalStatus: "marital_status", spouse: "spouse", children: "children", cardLayout: "card_layout", whatsappSame: "whatsapp_same", whatsapp: "whatsapp" };
 const JSON_COLUMNS = new Set(["spouse", "children"]);
 
 /** The personal details as the page uses them. Read through to_jsonb, so the page still works before migration 071 is run. */
@@ -69,6 +71,8 @@ const personalOf = (row) => {
     spouse: j.spouse ?? null,
     children: Array.isArray(j.children) ? j.children : [],
     cardLayout: j.card_layout === "right" ? "right" : "left",
+    whatsappSame: j.whatsapp_same !== false,
+    whatsapp: j.whatsapp ?? null,
   };
 };
 
