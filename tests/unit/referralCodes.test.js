@@ -1,7 +1,7 @@
 // Choosing one's own referral code, and the breakdown of where points came from.
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { db, resetDb } from "./support/fakeDatabase.mjs";
+import { resetDb } from "./support/fakeDatabase.mjs";
 
 const { checkCode, changeCode, breakdownOf, offerOf, trailingNumber, masterShareOf, readRules } = await import("../../src/services/referrals.service.js");
 
@@ -11,25 +11,25 @@ const OTHER = "00000000-0000-4000-8000-000000000002";
 /** codes: today's code per person, and old codes per person. */
 let current;
 let old;
-let changesThisMonth;
+let second;
 /** the referral rules as saved (null = never saved) */
 let saved;
 beforeEach(() => {
   current = { [ME]: "SJABC234", [OTHER]: "RAMESH01" };
   old = { OLDMINE1: ME, OLDHIS01: OTHER };
-  changesThisMonth = 0;
+  second = {};
   saved = null;
   resetDb((q, params) => {
     if (q.startsWith("SELECT value FROM app_settings")) return saved ? [{ value: saved }] : [];
-    if (q.startsWith("SELECT referral_code FROM users WHERE id")) return [{ referral_code: current[params[0]] }];
+    if (q.startsWith("SELECT referral_code, referral_code_2 FROM users WHERE id")) return [{ referral_code: current[params[0]], referral_code_2: second[params[0]] ?? null }];
     if (q.startsWith("SELECT id FROM users WHERE referral_code = $1 UNION ALL")) {
       const code = params[0];
-      const today = Object.entries(current).find(([, c]) => c === code)?.[0];
+      const today = Object.entries(current).find(([, c]) => c === code)?.[0] ?? Object.entries(second).find(([, c]) => c === code)?.[0];
       return today ? [{ id: today }] : old[code] ? [{ id: old[code] }] : [];
     }
-    if (q.startsWith("SELECT COUNT(*)::int AS n FROM referral_code_aliases")) return [{ n: changesThisMonth }];
     if (q.startsWith("INSERT INTO referral_code_aliases")) return (old[params[0]] = params[1]), [];
     if (q.startsWith("DELETE FROM referral_code_aliases")) return (delete old[params[0]]), [];
+    if (q.startsWith("UPDATE users SET referral_code_2")) return (second[params[1]] = params[0]), [];
     if (q.startsWith("UPDATE users SET referral_code")) return (current[params[1]] = params[0]), [];
     if (q.startsWith("INSERT INTO audit_logs")) return [];
     throw new Error(`unexpected query: ${q.slice(0, 90)}`);
@@ -58,22 +58,38 @@ describe("choosing a referral code", () => {
   });
 
   it("refuses bad shapes and reserved words", async () => {
-    for (const bad of ["AB1C", "ABCDEFGHIJKLM", "SHYAM@123", "12345678", "ADMIN", "shyamjagat"]) {
+    for (const bad of ["AB1", "ABCDEFGHIJKLMNOPQRSTU", "SHYAM@123", "ADMIN", "shyamjagat"]) {
       assert.equal((await checkCode(ME, bad)).available, false, bad);
     }
-    assert.equal((await checkCode(ME, "SJABC234")).message, "This is already your code.");
+    assert.equal((await checkCode(ME, "SJABC234")).message, "This is already one of your codes.");
   });
 
-  it("a person may change it 3 times in 30 days; the admin is not limited", async () => {
-    changesThisMonth = 3;
-    await assert.rejects(changeCode(ME, "NEWCODEX"), /3 times in 30 days/);
-    const byAdmin = await changeCode(ME, "NEWCODEX", { adminId: OTHER });
-    assert.equal(byAdmin.code, "NEWCODEX");
-    assert.equal(db.log.some((l) => l.text.startsWith("SELECT COUNT(*)::int AS n FROM referral_code_aliases") && l === db.log.at(-1)), false);
+  it("takes any name or a mobile number, long or ending in a number, with no offer attached", async () => {
+    for (const ok of ["9876543210", "ROHITKUMARSHARMA", "ROHIT300", "SH200", "ABCD"]) {
+      const check = await checkCode(ME, ok);
+      assert.equal(check.available, true, ok);
+      assert.equal(check.offer, null, ok);
+    }
+  });
+
+  it("has no limit on how often a code is changed", async () => {
+    for (const code of ["NEWCODEA", "NEWCODEB", "NEWCODEC", "NEWCODED"]) await changeCode(ME, code);
+    assert.equal(current[ME], "NEWCODED");
+  });
+
+  it("keeps a second code beside the first, and both are theirs", async () => {
+    const result = await changeCode(ME, "9876543210", { slot: 2 });
+    assert.equal(result.slot, 2);
+    assert.equal(second[ME], "9876543210");
+    assert.equal(current[ME], "SJABC234", "the main code is untouched");
+    assert.equal((await checkCode(ME, "9876543210")).message, "This is already one of your codes.");
+    assert.equal((await checkCode(OTHER, "9876543210")).available, false, "nobody else can take it");
+    await changeCode(ME, "ROHITSHARMA", { slot: 2 });
+    assert.equal(old["9876543210"], ME, "the second code it replaced keeps working for them");
   });
 });
 
-describe("offer codes (ROHIT300 gives 300 points to whoever joins)", () => {
+describe("offer codes (paused until phase two)", () => {
   it("reads the number at the end only after letters, and never with a leading zero", () => {
     assert.equal(trailingNumber("ROHIT300"), 300);
     assert.equal(trailingNumber("SH100"), 100);
@@ -82,11 +98,9 @@ describe("offer codes (ROHIT300 gives 300 points to whoever joins)", () => {
     assert.equal(trailingNumber("R300"), null, "needs two letters");
   });
 
-  it("a code carries an offer only while the admin runs that number", () => {
+  it("no code carries an offer while offers are paused", () => {
     const rules = { codeOffers: [100, 300], masterPercent: 10 };
-    assert.equal(offerOf("ROHIT300", rules), 300);
-    assert.equal(offerOf("ROHIT200", rules), null);
-    assert.equal(offerOf("ROHIT300", { ...rules, codeOffers: [200] }), null);
+    assert.equal(offerOf("ROHIT300", rules), null);
     assert.equal(masterShareOf({ masterPercent: 10 }, 200), 20, "10% of 200");
   });
 
@@ -94,25 +108,6 @@ describe("offer codes (ROHIT300 gives 300 points to whoever joins)", () => {
     assert.deepEqual((await readRules()).codeOffers, [100, 300]);
     saved = { codeOffers: [500, 200, 200, -5, 1000, 2000] };
     assert.deepEqual((await readRules()).codeOffers, [200, 500, 1000]);
-  });
-
-  it("lets a member end their code in an offer number, and in no other number", async () => {
-    saved = { codeOffers: [200] };
-    const ok = await checkCode(ME, "shubham200");
-    assert.equal(ok.available, true);
-    assert.equal(ok.offer, 200);
-    assert.match(ok.message, /gets 200 points/);
-    assert.equal((await checkCode(ME, "SH200")).available, true, "5 letters and numbers is enough");
-    const bad = await checkCode(ME, "SHUBHAM300");
-    assert.equal(bad.available, false);
-    assert.match(bad.message, /only when it is an offer: 200 \(for example SHUBHAM200\)/);
-    assert.equal((await checkCode(ME, "SHUBHAMJI")).offer, null, "a plain code is fine and carries no offer");
-  });
-
-  it("lets a person take back their own old code even if its number is no longer an offer", async () => {
-    old.ROHIT300 = ME;
-    saved = { codeOffers: [100] };
-    assert.equal((await checkCode(ME, "ROHIT300")).available, true);
   });
 });
 
