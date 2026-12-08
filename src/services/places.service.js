@@ -86,16 +86,70 @@ async function loadIndex() {
   return placeIndex(await listBodies());
 }
 
-/** Everyone's places, counted. Accounts that are deleted, blocked or the team's own (admins) are not counted. */
-export async function placeCounts() {
+/**
+ * Everyone's places, worked out together: the counts, and for each place the people in it and below it. Accounts that are
+ * deleted, blocked or the team's own (admins) are left out.
+ */
+async function placed() {
   if (cached && cached.until > Date.now()) return cached.value;
   const [index, people] = await Promise.all([
     loadIndex(),
-    sql(`SELECT location, to_jsonb(u) ->> 'address' AS address FROM users u WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'`),
+    sql(`SELECT id, location, to_jsonb(u) ->> 'address' AS address FROM users u WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'`),
   ]);
-  const value = { counts: countPlaces(people, index), total: people.length };
+  const counts = {};
+  const peopleIn = new Map();
+  for (const person of people) {
+    const place = index && placeOf(person, index);
+    if (!place) continue;
+    for (const b of pathOf(index.bodies, place.id)) {
+      counts[b.id] = (counts[b.id] ?? 0) + 1;
+      peopleIn.set(b.id, [...(peopleIn.get(b.id) ?? []), { id: person.id, placeId: place.id }]);
+    }
+  }
+  const value = { counts, total: people.length, peopleIn, index };
   cached = { value, until: Date.now() + TTL };
   return value;
+}
+
+/** How many people each place has, everyone below it included. */
+export async function placeCounts() {
+  const { counts, total } = await placed();
+  return { counts, total };
+}
+
+/**
+ * The people in a place and below it, for its page: a short card each (name, photo, town or city, where in the tree, member or
+ * volunteer, since when, the line they wrote about themselves). Never an address, phone number or email. Members first.
+ */
+export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) {
+  const { peopleIn: byPlace, index } = await placed();
+  const here = byPlace.get(bodyId) ?? [];
+  if (!here.length) return [];
+  const placeOfId = new Map(here.map((p) => [p.id, p.placeId]));
+  const rows = await sql(
+    `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.created_at, to_jsonb(u) ->> 'bio' AS bio
+       FROM users u
+      WHERE u.id = ANY($1::uuid[]) AND ($2::text = '' OR u.full_name ILIKE '%' || $2 || '%' OR u.location ILIKE '%' || $2 || '%')
+      ORDER BY u.is_member DESC, u.full_name
+      LIMIT $3 OFFSET $4`,
+    [here.map((p) => p.id), q, Math.min(Math.max(limit, 1), 60), Math.max(0, offset)],
+  );
+  return rows.map((u) => {
+    const placeId = placeOfId.get(u.id);
+    const path = placeId ? pathOf(index.bodies, placeId) : [];
+    return {
+      id: u.id,
+      name: u.full_name,
+      photoUrl: u.avatar_url ?? null,
+      city: String(u.location ?? "").split(",")[0]?.trim() || null,
+      // "Uttarakhand / Uttarkashi": where in the tree they are, below the country
+      place: path.slice(1).map((b) => b.name).join(" / ") || null,
+      placeId: placeId ?? null,
+      isMember: Boolean(u.is_member),
+      since: u.created_at,
+      bio: u.bio ? String(u.bio).slice(0, 300) : null,
+    };
+  });
 }
 
 /** A signed-in person's own place: the path from the country down to it (ids), or an empty path when nothing matches. */

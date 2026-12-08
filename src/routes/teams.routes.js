@@ -51,7 +51,7 @@ import {
   waiveChange,
 } from "../services/teamPayments.service.js";
 import { rowToEntity } from "../db/sqlRepository.js";
-import { myPlace, placeCounts } from "../services/places.service.js";
+import { myPlace, peopleIn, placeCounts } from "../services/places.service.js";
 import {
   applySchema,
   bodySchema,
@@ -105,6 +105,10 @@ import {
  *   get:
  *     tags: [Teams]
  *     summary: "How many people live in each place, from their profiles: { counts: { [bodyId]: n }, total }"
+ * /api/v1/teams/bodies/{id}/people:
+ *   get:
+ *     tags: [Teams]
+ *     summary: "The people who live in a place and below it, from their profiles (short cards; ?q= &offset=)"
  * /api/v1/teams/my-place:
  *   get:
  *     tags: [Teams]
@@ -154,6 +158,16 @@ teamsRouter.get(
   run(async (_req, res) => {
     res.set("Cache-Control", "public, max-age=300");
     sendSuccess(res, { data: await placeCounts() });
+  }),
+);
+
+// the people who live in a place and below it (from their profiles): short cards, never an address, phone or email
+teamsRouter.get(
+  "/bodies/:id/people",
+  run(async (req, res) => {
+    const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 80) : "";
+    const offset = Math.max(0, Math.min(100_000, Number(req.query.offset) || 0));
+    sendSuccess(res, { data: await peopleIn(needId(req.params.id), { q, offset }) });
   }),
 );
 
