@@ -1,5 +1,6 @@
 import { sql } from "../config/database.js";
 import { listBodies, pathOf } from "./teams.service.js";
+import { isVolunteerOnly } from "./access.service.js";
 
 /**
  * Where people live, placed in the National Team's tree (country → state → district → town, as far as the tree goes), from
@@ -129,7 +130,8 @@ export async function placeCounts() {
 
 /**
  * The people in a place and below it, for its page: a short card each (name, photo, town or city, where in the tree, member or
- * volunteer, since when, the line they wrote about themselves). Never an address, phone number or email. Members first.
+ * volunteer, since when, the line they wrote about themselves, their links, their referral code and shared card). Never an
+ * address, phone number or email. Members first.
  */
 export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) {
   const { peopleIn: byPlace, index } = await placed();
@@ -137,12 +139,18 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) 
   if (!here.length) return [];
   const placeOfId = new Map(here.map((p) => [p.id, p.placeId]));
   const rows = await sql(
-    `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.created_at, to_jsonb(u) ->> 'bio' AS bio
+    `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
+            to_jsonb(u) -> 'social_links' AS social_links, to_jsonb(u) ->> 'referral_code' AS referral_code,
+            CASE WHEN (to_jsonb(u) ->> 'card_enabled')::boolean THEN to_jsonb(u) ->> 'card_code' END AS card_code
        FROM users u
       WHERE u.id = ANY($1::uuid[]) AND ($2::text = '' OR u.full_name ILIKE '%' || $2 || '%' OR u.location ILIKE '%' || $2 || '%')
       ORDER BY u.is_member DESC, u.full_name
       LIMIT $3 OFFSET $4`,
     [here.map((p) => p.id), q, Math.min(Math.max(limit, 1), 60), Math.max(0, offset)],
+  );
+  // no Refer & Earn for a volunteer-only account (as on their shared card)
+  const volunteerOnly = new Set(
+    (await Promise.all(rows.filter((u) => u.referral_code && !u.is_member).map(async (u) => ((await isVolunteerOnly(u.id).catch(() => false)) ? u.id : null)))).filter(Boolean),
   );
   return rows.map((u) => {
     const placeId = placeOfId.get(u.id);
@@ -158,6 +166,10 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) 
       isMember: Boolean(u.is_member),
       since: u.created_at,
       bio: u.bio ? String(u.bio).slice(0, 300) : null,
+      // the links they put on their profile, their code (its QR opens the registration with it filled in), and their shared card
+      links: u.social_links && typeof u.social_links === "object" ? u.social_links : {},
+      referralCode: volunteerOnly.has(u.id) ? null : (u.referral_code ?? null),
+      cardCode: u.card_code ?? null,
     };
   });
 }

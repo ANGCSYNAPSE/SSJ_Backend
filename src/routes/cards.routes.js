@@ -107,7 +107,8 @@ async function publicCard(row, { own = false } = {}) {
     referralCode: volunteerOnly ? null : (row.referral_code ?? null),
     // Phone, email and address: always on the owner's own card; for others only when the owner has chosen to show them.
     contact: showPrivate ? { phone: row.mobile, email: row.email } : null,
-    address: showPrivate ? (row.address ?? null) : null,
+    // the postal address stays on the owner's own card: someone scanning it sees the town and state only
+    address: own ? (row.address ?? null) : null,
   };
 }
 
