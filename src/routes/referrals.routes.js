@@ -17,6 +17,8 @@ import {
   checkCode,
   ledgerOf,
   listMilestones,
+  markRankSeen,
+  myRank,
   overview,
   readRules,
   recalculate,
@@ -175,6 +177,27 @@ referralMeRouter.get(
   }),
 );
 
+/** My rank (Bronze 3 … Arc 1), the next one, and a rank reached but not yet shown (the site celebrates it once). */
+referralMeRouter.get(
+  "/rank",
+  requireAuth,
+  noVolunteerOnly,
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, { data: await myRank(req.user.id).catch(needsUpdate) });
+  }),
+);
+
+/** The new rank has been shown. */
+referralMeRouter.post(
+  "/rank/seen",
+  requireAuth,
+  noVolunteerOnly,
+  asyncHandler(async (req, res) => {
+    await markRankSeen(req.user.id).catch(needsUpdate);
+    sendSuccess(res, { data: { ok: true } });
+  }),
+);
+
 /** Whether a code the person is typing is free (asked as they type, so on the looser availability limit). */
 referralMeRouter.get(
   "/code-check",
@@ -247,7 +270,7 @@ adminReferralsRouter.get(
       throw error;
     });
     sendSuccess(res, {
-      data: rows.map((m) => ({ id: m.id, level: m.level, name: m.name, target: m.target, points: m.points, benefits: m.benefits ?? null, isActive: m.is_active, achieved: m.achieved })),
+      data: rows.map((m) => ({ id: m.id, level: m.level, name: m.name, tier: m.tier ?? null, division: m.division ?? null, target: m.target, points: m.points, benefits: m.benefits ?? null, isActive: m.is_active, achieved: m.achieved })),
     });
   }),
 );
@@ -259,7 +282,7 @@ adminReferralsRouter.put(
     const { milestones, awarded } = await saveMilestones(req.validated.milestones, req.user.id).catch(needsUpdate);
     sendSuccess(res, {
       message: awarded ? `Saved. ${awarded} milestones were reached under the new targets.` : "Saved.",
-      data: milestones.map((m) => ({ id: m.id, level: m.level, name: m.name, target: m.target, points: m.points, benefits: m.benefits ?? null, isActive: m.is_active, achieved: m.achieved })),
+      data: milestones.map((m) => ({ id: m.id, level: m.level, name: m.name, tier: m.tier ?? null, division: m.division ?? null, target: m.target, points: m.points, benefits: m.benefits ?? null, isActive: m.is_active, achieved: m.achieved })),
     });
   }),
 );

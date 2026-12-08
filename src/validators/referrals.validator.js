@@ -55,6 +55,9 @@ export const milestonesSchema = z
             id: z.string().uuid().optional(),
             level: z.number().int().min(1).max(1000),
             name: z.string().trim().min(1, "Name every milestone.").max(80),
+            // a rank's metal and step (3 is the first step in a metal, 1 the last); none for a plain milestone
+            tier: z.enum(["bronze", "silver", "gold", "platinum", "diamond", "crown", "arc"]).nullable().optional(),
+            division: z.number().int().min(1).max(3).nullable().optional(),
             target: z.number().int().min(1).max(10_000_000),
             points,
             benefits: z.string().trim().max(1000).nullable().optional(),

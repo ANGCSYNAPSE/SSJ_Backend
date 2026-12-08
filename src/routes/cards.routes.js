@@ -9,6 +9,7 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { isVolunteerOnly } from "../services/access.service.js";
+import { ranksOf } from "../services/referrals.service.js";
 
 /**
  * A membership card and shareable digital card: membership number, name, photo, city and what the person is on Shyam Jagat Foundation,
@@ -74,12 +75,13 @@ const membershipId = (row) =>
 
 /** `own` is the owner looking at their own card, which carries all of their details. */
 async function publicCard(row, { own = false } = {}) {
-  const [kinds, listings, volunteers, membership, volunteerOnly] = await Promise.all([
+  const [kinds, listings, volunteers, membership, volunteerOnly, ranks] = await Promise.all([
     kindsOf(row.id, row.is_member),
     sql(LISTINGS, [row.id]),
     sql(`SELECT city, state, interests FROM volunteers WHERE user_id = $1 AND status = 'approved'`, [row.id]),
     membershipOf(row.id),
     isVolunteerOnly(row.id),
+    ranksOf([row.id]).catch(() => new Map()),
   ]);
   const volunteer = volunteers[0];
   // The city on the account, or else the one given on an approved registration.
@@ -105,6 +107,8 @@ async function publicCard(row, { own = false } = {}) {
     seva: Array.isArray(volunteer?.interests) ? volunteer.interests : [],
     // no Refer & Earn for a volunteer-only account
     referralCode: volunteerOnly ? null : (row.referral_code ?? null),
+    // their referral rank (Bronze 3 … Arc 1): the card wears its colour and medal
+    rank: volunteerOnly ? null : (ranks.get(row.id) ?? null),
     // Phone, email and address: always on the owner's own card; for others only when the owner has chosen to show them.
     contact: showPrivate ? { phone: row.mobile, email: row.email } : null,
     // the postal address stays on the owner's own card: someone scanning it sees the town and state only

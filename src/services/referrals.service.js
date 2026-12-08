@@ -329,7 +329,7 @@ export async function awardMilestones(userIds, rules) {
        ON CONFLICT (user_id, milestone_id) DO NOTHING
        RETURNING user_id, milestone_id, network_size
      )
-     SELECT won.user_id, won.milestone_id, won.network_size, m.name, m.level, m.points, m.benefits
+     SELECT won.user_id, won.milestone_id, won.network_size, m.name, m.level, m.points, m.benefits, m.tier
        FROM won JOIN referral_milestones m ON m.id = won.milestone_id`,
     [userIds, rules.milestoneBasis],
   );
@@ -343,11 +343,14 @@ export async function awardMilestones(userIds, rules) {
       [JSON.stringify(paying.map(({ user_id, milestone_id, points, name }) => ({ user_id, milestone_id, points, name })))],
     );
   }
-  for (const w of won) {
+  // one note per person: their highest new step (climbing three at once is one piece of news)
+  const best = new Map();
+  for (const w of won) if (!best.has(w.user_id) || best.get(w.user_id).level < w.level) best.set(w.user_id, w);
+  for (const w of best.values()) {
     await NotificationModel.notify(w.user_id, {
       kind: "success",
       category: "system",
-      title: `Milestone reached: ${w.name}`,
+      title: w.tier ? `New rank: ${w.name}` : `Milestone reached: ${w.name}`,
       message: `${w.network_size} people have joined through you.${w.points > 0 ? ` You earned ${w.points} points.` : ""}${w.benefits ? ` ${w.benefits}` : ""} Jai Shri Shyam!`,
       link: "/profile#referrals",
       dedupeKey: `milestone:${w.milestone_id}`,
@@ -488,7 +491,7 @@ const UNREFERRED = `u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM referrals
 
 async function milestonesFor(userId, size) {
   const rows = await sql(
-    `SELECT m.id, m.level, m.name, m.target, m.points, m.benefits, a.achieved_at
+    `SELECT m.id, m.level, m.name, m.tier, m.division, m.target, m.points, m.benefits, a.achieved_at
        FROM referral_milestones m LEFT JOIN referral_achievements a ON a.milestone_id = m.id AND a.user_id = $1
       WHERE m.is_active OR a.id IS NOT NULL
       ORDER BY m.level`,
@@ -498,12 +501,92 @@ async function milestonesFor(userId, size) {
     id: m.id,
     level: m.level,
     name: m.name,
+    tier: m.tier ?? null,
+    division: m.division ?? null,
     target: m.target,
     points: m.points,
     benefits: m.benefits ?? null,
     achievedAt: m.achieved_at ?? null,
     progress: Math.min(1, size / m.target),
   }));
+}
+
+/* ───────── Ranks: the milestones that carry a metal (Bronze 3 … Arc 1) ───────── */
+
+/** The metals, lowest first. */
+export const RANK_TIERS = ["bronze", "silver", "gold", "platinum", "diamond", "crown", "arc"];
+
+/** What anyone may see of a rank. */
+const publicRank = (m) => (m ? { name: m.name, tier: m.tier, division: m.division ?? null } : null);
+
+/**
+ * Where someone stands on the ladder, from its steps (lowest first, each with `achievedAt` and `seenAt`): their rank (the
+ * highest step reached), the next step, and the news they have not seen yet (the highest new step, how many steps it was
+ * and the points they brought). Pure.
+ */
+export function rankLadder(steps, size) {
+  const reached = steps.filter((s) => s.achievedAt);
+  const rank = reached.at(-1) ?? null;
+  const next = steps.find((s) => !s.achievedAt && s.isActive !== false && s.level > (rank?.level ?? 0)) ?? null;
+  const unseen = reached.filter((s) => !s.seenAt);
+  const top = unseen.at(-1);
+  return {
+    rank: rank && { ...publicRank(rank), level: rank.level, target: rank.target, benefits: rank.benefits ?? null, achievedAt: rank.achievedAt },
+    next: next && { ...publicRank(next), level: next.level, target: next.target, needed: Math.max(0, next.target - size) },
+    news: top
+      ? { ...publicRank(top), steps: unseen.length, points: unseen.reduce((sum, s) => sum + (s.points ?? 0), 0), benefits: top.benefits ?? null, achievedAt: top.achievedAt }
+      : null,
+  };
+}
+
+/** A person's rank, the next one, and any rank they have reached but not yet been shown. Awards anything due first. */
+export async function myRank(userId) {
+  const rules = await readRules();
+  await awardMilestones([userId], rules);
+  const levels = await levelsOf(userId);
+  const size = rules.milestoneBasis === "direct" ? levels[0] ?? 0 : levels.reduce((sum, n) => sum + (n ?? 0), 0);
+  const rows = await sql(
+    `SELECT m.level, m.name, m.tier, m.division, m.target, m.points, m.benefits, m.is_active, a.achieved_at, a.seen_at
+       FROM referral_milestones m LEFT JOIN referral_achievements a ON a.milestone_id = m.id AND a.user_id = $1
+      WHERE m.tier IS NOT NULL AND (m.is_active OR a.id IS NOT NULL)
+      ORDER BY m.level`,
+    [userId],
+  );
+  const steps = rows.map((m) => ({
+    level: m.level,
+    name: m.name,
+    tier: m.tier,
+    division: m.division,
+    target: m.target,
+    points: m.points,
+    benefits: m.benefits,
+    isActive: m.is_active,
+    achievedAt: m.achieved_at,
+    seenAt: m.seen_at,
+  }));
+  return { size, basis: rules.milestoneBasis, ...rankLadder(steps, size) };
+}
+
+/** The person has seen their new rank: no dialog for it again. */
+export async function markRankSeen(userId) {
+  await sql(`UPDATE referral_achievements SET seen_at = NOW() WHERE user_id = $1 AND seen_at IS NULL`, [userId]);
+}
+
+/** Each person's rank (name, metal and step), for cards and lists: { userId: rank }. Nobody without one is in it. */
+export async function ranksOf(userIds) {
+  const ids = [...new Set(userIds.filter(Boolean))];
+  if (!ids.length) return new Map();
+  const rows = await sql(
+    `SELECT DISTINCT ON (a.user_id) a.user_id, m.name, m.tier, m.division
+       FROM referral_achievements a JOIN referral_milestones m ON m.id = a.milestone_id
+      WHERE a.user_id = ANY($1::uuid[]) AND m.tier IS NOT NULL
+      ORDER BY a.user_id, m.level DESC`,
+    [ids],
+  ).catch((error) => {
+    if (isMissingSchema(error)) return [];
+    throw error;
+  });
+  return new Map(rows.map((r) => [r.user_id, publicRank(r)]));
 }
 
 /**
@@ -712,6 +795,7 @@ export async function overview() {
          FROM referral_ledger l JOIN users u ON u.id = l.user_id LEFT JOIN users r ON r.id = l.related_user_id LEFT JOIN users a ON a.id = l.admin_id
         ORDER BY l.created_at DESC LIMIT 100`,
     );
+    const ranks = await ranksOf(people.map((row) => row.id));
     const list = people.map((row) => ({
       userId: row.id,
       name: row.full_name,
@@ -723,6 +807,8 @@ export async function overview() {
       count: row.direct,
       network: row.network,
       milestone: row.milestone ?? null,
+      // their rank (Bronze 3 … Arc 1), when they have one
+      rank: ranks.get(row.id) ?? null,
       invitedBy: row.invited_by_id ? { id: row.invited_by_id, name: row.invited_by_name } : null,
       breakdown: breakdownOf(row.bal),
       isMain: row.id === main,
@@ -895,10 +981,10 @@ export async function saveMilestones(items, adminId) {
     // levels may swap places: park every remaining one out of the way first
     sql(`UPDATE referral_milestones SET level = level + 1000000`),
     ...items.map((item) => {
-      const values = [item.level, item.name, item.target, item.points, item.benefits || null, item.isActive];
+      const values = [item.level, item.name, item.target, item.points, item.benefits || null, item.isActive, item.tier ?? null, item.tier ? (item.division ?? null) : null];
       return item.id
-        ? sql(`UPDATE referral_milestones SET level = $1, name = $2, target = $3, points = $4, benefits = $5, is_active = $6 WHERE id = $7`, [...values, item.id])
-        : sql(`INSERT INTO referral_milestones (level, name, target, points, benefits, is_active) VALUES ($1, $2, $3, $4, $5, $6)`, values);
+        ? sql(`UPDATE referral_milestones SET level = $1, name = $2, target = $3, points = $4, benefits = $5, is_active = $6, tier = $7, division = $8 WHERE id = $9`, [...values, item.id])
+        : sql(`INSERT INTO referral_milestones (level, name, target, points, benefits, is_active, tier, division) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, values);
     }),
     // a reached milestone taken off the list stays, switched off, after the others
     sql(`UPDATE referral_milestones SET level = level - 1000000 + 10000 WHERE level > 1000000`),

@@ -1,6 +1,7 @@
 import { sql } from "../config/database.js";
 import { listBodies, pathOf } from "./teams.service.js";
 import { isVolunteerOnly } from "./access.service.js";
+import { ranksOf } from "./referrals.service.js";
 
 /**
  * Where people live, placed in the National Team's tree (country → state → district → town, as far as the tree goes), from
@@ -152,6 +153,7 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) 
   const volunteerOnly = new Set(
     (await Promise.all(rows.filter((u) => u.referral_code && !u.is_member).map(async (u) => ((await isVolunteerOnly(u.id).catch(() => false)) ? u.id : null)))).filter(Boolean),
   );
+  const ranks = await ranksOf(rows.map((u) => u.id)).catch(() => new Map());
   return rows.map((u) => {
     const placeId = placeOfId.get(u.id);
     const path = placeId ? pathOf(index.bodies, placeId) : [];
@@ -170,6 +172,8 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) 
       links: u.social_links && typeof u.social_links === "object" ? u.social_links : {},
       referralCode: volunteerOnly.has(u.id) ? null : (u.referral_code ?? null),
       cardCode: u.card_code ?? null,
+      // their referral rank, for the medal on their card
+      rank: volunteerOnly.has(u.id) ? null : (ranks.get(u.id) ?? null),
     };
   });
 }
