@@ -80,6 +80,8 @@ export function countPlaces(people, index) {
 
 /* the counts change slowly and every visitor asks for them: worked out at most every five minutes */
 const TTL = 5 * 60 * 1000;
+/** How many faces each place's card shows. */
+const FACES = 5;
 let cached = null;
 
 async function loadIndex() {
@@ -94,27 +96,35 @@ async function placed() {
   if (cached && cached.until > Date.now()) return cached.value;
   const [index, people] = await Promise.all([
     loadIndex(),
-    sql(`SELECT id, location, to_jsonb(u) ->> 'address' AS address FROM users u WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'`),
+    // people with a photo first, so the faces shown on each place are real faces where there are any
+    sql(
+      `SELECT id, full_name, avatar_url, location, to_jsonb(u) ->> 'address' AS address FROM users u
+        WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
+        ORDER BY (u.avatar_url IS NULL), u.is_member DESC, u.created_at`,
+    ),
   ]);
   const counts = {};
+  const faces = {};
   const peopleIn = new Map();
   for (const person of people) {
     const place = index && placeOf(person, index);
     if (!place) continue;
     for (const b of pathOf(index.bodies, place.id)) {
       counts[b.id] = (counts[b.id] ?? 0) + 1;
+      // a few faces for each place's card: name and photo only
+      if ((faces[b.id] ??= []).length < FACES) faces[b.id].push({ id: person.id, name: person.full_name, photoUrl: person.avatar_url ?? null });
       peopleIn.set(b.id, [...(peopleIn.get(b.id) ?? []), { id: person.id, placeId: place.id }]);
     }
   }
-  const value = { counts, total: people.length, peopleIn, index };
+  const value = { counts, faces, total: people.length, peopleIn, index };
   cached = { value, until: Date.now() + TTL };
   return value;
 }
 
-/** How many people each place has, everyone below it included. */
+/** How many people each place has, everyone below it included, and a few of their faces (name and photo only). */
 export async function placeCounts() {
-  const { counts, total } = await placed();
-  return { counts, total };
+  const { counts, faces, total } = await placed();
+  return { counts, faces, total };
 }
 
 /**
