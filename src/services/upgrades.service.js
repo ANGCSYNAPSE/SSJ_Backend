@@ -123,6 +123,7 @@ const publicRow = (row) => {
 /** The person's level, the levels they can move up to (with what each would cost them), and their requests. */
 export async function myUpgrades(userId) {
   const levels = await readLevels();
+  await ensurePlaced(userId);
   try {
     const { current, credit } = await creditFor(userId);
     const now = levelOf(levels, current);
@@ -132,6 +133,7 @@ export async function myUpgrades(userId) {
       credit,
       paymentsPaused: env.paymentsPaused,
       designations: DESIGNATIONS,
+      term: await termOf(userId),
       levels: levels
         .filter((l) => l.enabled)
         .map((l) => ({ ...l, amount: now && l.rank < now.rank ? Math.max(0, l.price - credit) : l.price, available: true })),
@@ -155,6 +157,25 @@ async function audit(actorId, action, entityId, detail) {
 
 const OPEN = ["requested", "pending_payment", "pending_approval"];
 
+/** How long a post from an upgrade lasts; no other upgrade can be asked for in that time. */
+export const TERM_MONTHS = 12;
+
+/**
+ * The post they hold now from an upgrade, while its term runs (a year from when it was done): null when there is none. During
+ * the term they cannot ask for another upgrade.
+ */
+export async function termOf(userId) {
+  const [row] = await sql(
+    `SELECT id, designation, level_name, area, COALESCE(decided_at, accepted_at, updated_at) AS since,
+            COALESCE(decided_at, accepted_at, updated_at) + make_interval(months => $2::int) AS until
+       FROM member_upgrades
+      WHERE user_id = $1 AND status = 'approved' AND COALESCE(decided_at, accepted_at, updated_at) + make_interval(months => $2::int) > NOW()
+      ORDER BY COALESCE(decided_at, accepted_at, updated_at) DESC LIMIT 1`,
+    [userId, TERM_MONTHS],
+  ).catch(() => []);
+  return row ? { id: row.id, designation: row.designation ?? null, levelName: row.level_name, area: row.area ?? null, since: row.since, until: row.until } : null;
+}
+
 /**
  * A member asks to serve at a place, as a designation. Nothing is paid yet: the team looks at it first and sets the fee.
  * The price and credit are kept as the team's suggestion (the level's price, less what their current level cost when this
@@ -165,6 +186,12 @@ export async function request(user, { level: key, area, designation, note }) {
   const level = levelOf(levels, key);
   if (!level || !level.enabled) throw ApiError.badRequest("This member level is not open just now.");
   if (!DESIGNATIONS.includes(designation)) throw ApiError.badRequest("Choose a designation.");
+  const term = await termOf(user.id);
+  if (term) {
+    throw ApiError.conflict(
+      `You serve as ${term.designation && term.designation !== "Member" ? `${term.designation}, ` : ""}${term.levelName} until ${new Date(term.until).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}. You can ask for another upgrade after that.`,
+    );
+  }
   const [open] = await sql(`SELECT status FROM member_upgrades WHERE user_id = $1 AND status = ANY($2::text[])`, [user.id, OPEN]);
   if (open) {
     throw ApiError.conflict(
@@ -296,7 +323,7 @@ function bodyTypes(depth, levelKey) {
  * The fee was settled through the upgrade, so the post is marked complimentary in the team's own fee ledger (it is never
  * charged twice). Never stops the upgrade itself.
  */
-async function placeInTeam(row) {
+export async function placeInTeam(row) {
   try {
     const [root] = await sql(`SELECT id FROM org_bodies WHERE team = 'national' AND parent_id IS NULL`);
     if (!root) return;
@@ -322,8 +349,9 @@ async function placeInTeam(row) {
     }
     if (!designation) return;
     await sql(
-      `INSERT INTO team_appointments (user_id, body_id, designation_id, team, status, is_public, source, complimentary, complimentary_reason, note, admin_note, decided_by, decided_at, history)
-       VALUES ($1, $2, $3, 'national', 'approved', TRUE, 'admin', TRUE, 'Settled through the member upgrade', $4, $5, $6, NOW(), $7::jsonb)
+      `INSERT INTO team_appointments (user_id, body_id, designation_id, team, status, is_public, source, complimentary, complimentary_reason, note, admin_note, decided_by, decided_at, valid_until, history)
+       VALUES ($1, $2, $3, 'national', 'approved', TRUE, 'admin', TRUE, 'Settled through the member upgrade', $4, $5, $6, NOW(),
+               COALESCE($8::timestamptz, NOW()) + make_interval(months => $9::int), $7::jsonb)
        ON CONFLICT DO NOTHING`,
       [
         row.user_id,
@@ -333,11 +361,32 @@ async function placeInTeam(row) {
         `Member upgrade: ${row.level_name}`,
         row.accepted_by ?? row.decided_by ?? null,
         JSON.stringify([{ at: new Date().toISOString(), by: "admin", action: "approved", via: "member_upgrade", upgradeId: row.id }]),
+        row.decided_at ?? null,
+        TERM_MONTHS,
       ],
     );
     await Promise.all([rebuildAllocations(row.user_id).catch((e) => console.error("[allocations]", e.message)), syncTeamCertificates(row.user_id)]);
   } catch (error) {
     console.error("[upgrade → team]", error.message);
+  }
+}
+
+/**
+ * Upgrades that were done before posts were made from them (or whose post could not be made then) get their post now, while
+ * their term runs. Safe to call often: an upgrade that already has its post is left alone.
+ */
+export async function ensurePlaced(userId) {
+  try {
+    const rows = await sql(
+      `SELECT m.* FROM member_upgrades m
+        WHERE m.user_id = $1 AND m.status = 'approved'
+          AND COALESCE(m.decided_at, m.accepted_at, m.updated_at) + make_interval(months => $2::int) > NOW()
+          AND NOT EXISTS (SELECT 1 FROM team_appointments a WHERE a.user_id = m.user_id AND a.history @> jsonb_build_array(jsonb_build_object('upgradeId', m.id::text)))`,
+      [userId, TERM_MONTHS],
+    );
+    for (const row of rows) await placeInTeam(row);
+  } catch (error) {
+    if (!isMissing(error)) console.error("[upgrade → team backfill]", error.message);
   }
 }
 

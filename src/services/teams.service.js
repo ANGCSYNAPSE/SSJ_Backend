@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { ensurePlaced, readLevels } from "./upgrades.service.js";
 import { randomBytes } from "node:crypto";
 import { sql } from "../config/database.js";
 import { env } from "../config/env.js";
@@ -541,6 +542,8 @@ export async function membersUnder(bodyId, { scope = "all", q = "", limit = 60, 
  * people they work with (same body) and report to (the body above) — names and designations only, never contact details.
  */
 export async function myTeam(userId) {
+  // a post from a member upgrade that has not been made yet is made now
+  await ensurePlaced(userId);
   const rows = await sql(
     `SELECT a.*, d.name AS designation, d.responsibilities, d.benefits AS designation_benefits, d.certificate_eligible, p.name AS plan_name
        FROM team_appointments a JOIN designations d ON d.id = a.designation_id LEFT JOIN membership_plans p ON p.id = a.plan_id
@@ -596,8 +599,12 @@ export async function myTeam(userId) {
       reportsTo,
     });
   }
+  const [level] = await sql(`SELECT member_level FROM users WHERE id = $1`, [userId]).catch(() => []);
+  const levelName = level?.member_level ? ((await readLevels()).find((l) => l.key === level.member_level)?.name ?? level.member_level) : null;
   return {
     membership: me?.membership_plan_id ? { id: me.membership_plan_id, name: me.name, fee: me.fee, benefits: me.benefits ?? [] } : null,
+    // the member level from an upgrade (National ... Village member)
+    memberLevel: levelName,
     appointments: items,
     payments: payments.map(entity),
     paid,

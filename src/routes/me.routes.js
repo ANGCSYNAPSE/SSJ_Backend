@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { termOf } from "../services/upgrades.service.js";
 import { z } from "zod";
 import { sql } from "../config/database.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -211,6 +212,8 @@ meRouter.get(
         access: volunteerOnly ? "volunteer" : "full",
         // the foundation's own account at the top of the referral tree (only it is ever told so)
         isMainAccount: mainId === user.id,
+        // the post they hold from a member upgrade while its year runs: no other upgrade can be asked for until it ends
+        upgradeTerm: await termOf(user.id),
         completion: {
           percent: percent(required, missing),
           missingAccount: accountChecks.filter((c) => !c.filled).map((c) => c.key),
