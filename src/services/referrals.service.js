@@ -11,6 +11,14 @@ import { ReferralModel, REFERRAL_POINTS, isMissingSchema, normaliseCode, ownerId
  */
 
 const RULES_KEY = "referral_rules";
+
+/** The main account's membership ID: it heads the foundation, so it is number one. */
+export const MAIN_MEMBER_ID = "SJ-0001";
+
+/** The main account's id, for showing its membership ID (null when it cannot be read). */
+export async function mainAccountIdNow() {
+  return mainAccountId(await readRules()).catch(() => null);
+}
 /** A safety stop for walking the tree; no real network is this deep. */
 const DEPTH = 10000;
 
@@ -118,12 +126,12 @@ export function rulesFrom(value) {
 }
 
 /**
- * The main account at the top of the tree: the one chosen in the rules while it is an active admin account, otherwise the
- * first full admin (one without a limited role). null when there is no admin at all.
+ * The main account at the top of the tree: the one chosen in the rules while it is an active account (an admin, or the
+ * foundation's own member account), otherwise the first full admin (one without a limited role). null when there is no admin at all.
  */
 export async function mainAccountId(rules) {
   if (rules.rootUserId) {
-    const [chosen] = await sql(`SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND is_blocked = FALSE AND role = 'admin'`, [rules.rootUserId]);
+    const [chosen] = await sql(`SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND is_blocked = FALSE`, [rules.rootUserId]);
     if (chosen) return chosen.id;
   }
   const [first] = await sql(
@@ -590,15 +598,18 @@ export async function ranksOf(userIds) {
 }
 
 /**
- * Everything the person's Refer & Earn shows. Never anyone above them: `invitedBy` only says they joined with a code. People
+ * Everything the person's Refer & Earn shows. Above them, only the person who invited them (never the main account, never
+ * anyone higher). People
  * below them appear as short cards (no email or phone).
  */
 export async function summaryFor(userId, { forAdmin = false } = {}) {
   const base = await ReferralModel.summaryFor(userId);
   const rules = await readRules();
-  const invitedBy = base.invitedBy ? (forAdmin ? base.invitedBy : { joinedAt: base.invitedBy.joinedAt }) : null;
+  let invitedBy = base.invitedBy ? (forAdmin ? base.invitedBy : { joinedAt: base.invitedBy.joinedAt }) : null;
   try {
     const [balance, levels, root] = await Promise.all([balanceOf(userId), levelsOf(userId), mainAccountId(rules)]);
+    // a member sees the person who invited them (one step up, no further), but never the main account at the top
+    if (base.invitedBy && !forAdmin && base.invitedBy.id !== root) invitedBy = { name: base.invitedBy.name, joinedAt: base.invitedBy.joinedAt };
     const isMain = root === userId;
     if (isMain) {
       // everyone who joined without a code is directly under the main account

@@ -9,7 +9,7 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { isVolunteerOnly } from "../services/access.service.js";
-import { ranksOf } from "../services/referrals.service.js";
+import { MAIN_MEMBER_ID, mainAccountIdNow, ranksOf } from "../services/referrals.service.js";
 
 /**
  * A membership card and shareable digital card: membership number, name, photo, city and what the person is on Shyam Jagat Foundation,
@@ -75,13 +75,14 @@ const membershipId = (row) =>
 
 /** `own` is the owner looking at their own card, which carries all of their details. */
 async function publicCard(row, { own = false } = {}) {
-  const [kinds, listings, volunteers, membership, volunteerOnly, ranks] = await Promise.all([
+  const [kinds, listings, volunteers, membership, volunteerOnly, ranks, mainId] = await Promise.all([
     kindsOf(row.id, row.is_member),
     sql(LISTINGS, [row.id]),
     sql(`SELECT city, state, interests FROM volunteers WHERE user_id = $1 AND status = 'approved'`, [row.id]),
     membershipOf(row.id),
     isVolunteerOnly(row.id),
     ranksOf([row.id]).catch(() => new Map()),
+    mainAccountIdNow(),
   ]);
   const volunteer = volunteers[0];
   // The city on the account, or else the one given on an approved registration.
@@ -91,7 +92,8 @@ async function publicCard(row, { own = false } = {}) {
   const showPrivate = own || row.show_contact === "true";
   return {
     code: row.card_code,
-    memberId: membershipId(row),
+    // the main account heads the foundation: number one
+    memberId: mainId === row.id ? MAIN_MEMBER_ID : membershipId(row),
     name: row.full_name,
     photoUrl: row.avatar_url ?? listings.find((l) => !l.name && l.photo)?.photo ?? null,
     location,

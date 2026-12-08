@@ -1,5 +1,6 @@
 import { sql } from "../config/database.js";
 import { rowToEntity } from "../db/sqlRepository.js";
+import { MAIN_MEMBER_ID, mainAccountIdNow } from "./referrals.service.js";
 
 /**
  * The numbers at the top of a person's profile, each read from its own records (never stored twice): membership, team,
@@ -31,7 +32,7 @@ export async function overviewFor(userId) {
   });
   if (!user) return null;
 
-  const [membership, plan, team, points, referrals, seva, events, certificates] = await Promise.all([
+  const [membership, plan, team, points, referrals, seva, events, certificates, mainId] = await Promise.all([
     // a paid membership runs a year from the first payment (as the card says)
     safe(
       () =>
@@ -86,11 +87,13 @@ export async function overviewFor(userId) {
       null,
     ),
     safe(() => one(`SELECT COUNT(*) FILTER (WHERE status = 'issued')::int AS issued, COUNT(*) FILTER (WHERE status = 'pending')::int AS pending FROM certificates WHERE user_id = $1`, [userId]), null),
+    mainAccountIdNow(),
   ]);
 
   return {
     userId: user.id,
-    memberId: user.member_no ? `SJ-${new Date(user.created_at).getFullYear()}-${String(user.member_no).padStart(5, "0")}` : user.card_code ? `SJ-${user.card_code}` : null,
+    // the main account heads the foundation: number one
+    memberId: mainId === user.id ? MAIN_MEMBER_ID : user.member_no ? `SJ-${new Date(user.created_at).getFullYear()}-${String(user.member_no).padStart(5, "0")}` : user.card_code ? `SJ-${user.card_code}` : null,
     fullName: user.full_name,
     email: user.email,
     mobile: user.mobile,

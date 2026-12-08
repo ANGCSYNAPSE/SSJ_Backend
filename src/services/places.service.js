@@ -1,7 +1,7 @@
 import { sql } from "../config/database.js";
 import { listBodies, pathOf } from "./teams.service.js";
 import { isVolunteerOnly } from "./access.service.js";
-import { ranksOf } from "./referrals.service.js";
+import { mainAccountIdNow, ranksOf } from "./referrals.service.js";
 
 /**
  * Where people live, placed in the National Team's tree (country → state → district → town, as far as the tree goes), from
@@ -92,17 +92,20 @@ async function loadIndex() {
 
 /**
  * Everyone's places, worked out together: the counts, and for each place the people in it and below it. Accounts that are
- * deleted, blocked or the team's own (admins) are left out.
+ * deleted, blocked, the team's own (admins) and the main account at the top of the tree are left out.
  */
 async function placed() {
   if (cached && cached.until > Date.now()) return cached.value;
+  // the main account at the top of the tree is never listed: members do not see it
+  const main = await mainAccountIdNow();
   const [index, people] = await Promise.all([
     loadIndex(),
     // people with a photo first, so the faces shown on each place are real faces where there are any
     sql(
       `SELECT id, full_name, avatar_url, location, to_jsonb(u) ->> 'address' AS address FROM users u
-        WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
+        WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin' AND u.id IS DISTINCT FROM $1::uuid
         ORDER BY (u.avatar_url IS NULL), u.is_member DESC, u.created_at`,
+      [main],
     ),
   ]);
   const counts = {};
@@ -132,15 +135,15 @@ export async function placeCounts() {
 /**
  * The people in a place and below it, for its page: a short card each (name, photo, town or city, where in the tree, member or
  * volunteer, since when, the line they wrote about themselves, their links, their referral code and shared card). Never an
- * address, phone number or email. Members first.
+ * address or email; the phone number only when `withPhone` (the viewer is signed in). Members first.
  */
-export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) {
+export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPhone = false } = {}) {
   const { peopleIn: byPlace, index } = await placed();
   const here = byPlace.get(bodyId) ?? [];
   if (!here.length) return [];
   const placeOfId = new Map(here.map((p) => [p.id, p.placeId]));
   const rows = await sql(
-    `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
+    `SELECT u.id, u.full_name, u.avatar_url, u.location, u.mobile, u.is_member, u.is_verified, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
             to_jsonb(u) -> 'social_links' AS social_links, to_jsonb(u) ->> 'referral_code' AS referral_code,
             CASE WHEN (to_jsonb(u) ->> 'card_enabled')::boolean THEN to_jsonb(u) ->> 'card_code' END AS card_code,
             EXISTS (SELECT 1 FROM volunteers v WHERE v.user_id = u.id) AS is_volunteer
@@ -170,6 +173,8 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) 
       // registered as a volunteer; everyone else who is not a member is a devotee
       isVolunteer: Boolean(u.is_volunteer),
       verified: Boolean(u.is_verified),
+      // for members who are signed in, so they can reach each other
+      phone: withPhone ? (u.mobile ?? null) : null,
       kind: u.is_member ? "Member" : u.is_volunteer ? "Volunteer" : "Devotee",
       since: u.created_at,
       bio: u.bio ? String(u.bio).slice(0, 300) : null,

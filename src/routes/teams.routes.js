@@ -161,13 +161,15 @@ teamsRouter.get(
   }),
 );
 
-// the people who live in a place and below it (from their profiles): short cards, never an address, phone or email
+// the people who live in a place and below it (from their profiles): short cards, never an address or email; the phone
+// number only to someone signed in
 teamsRouter.get(
   "/bodies/:id/people",
+  attachUserIfPresent,
   run(async (req, res) => {
     const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 80) : "";
     const offset = Math.max(0, Math.min(100_000, Number(req.query.offset) || 0));
-    sendSuccess(res, { data: await peopleIn(needId(req.params.id), { q, offset }) });
+    sendSuccess(res, { data: await peopleIn(needId(req.params.id), { q, offset, withPhone: Boolean(req.user) }) });
   }),
 );
 
