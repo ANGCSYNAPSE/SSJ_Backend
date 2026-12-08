@@ -555,6 +555,24 @@ export async function myTeam(userId) {
   const payments = await sql(`SELECT id, amount, method, reference, status, received_at, appointment_id FROM payment_records WHERE user_id = $1 ORDER BY received_at DESC`, [userId]);
   const paid = await paidBy(userId);
   const owed = await quote({ userId, designation: null, plan: null });
+  // what they paid for member upgrades (online, or cash the team recorded): kept on the upgrade, not in the team fee ledger
+  const upgrades = await sql(
+    `SELECT id, level_name, designation, amount, payable, points_redeemed, pay_method, offline_reference, paid_at
+       FROM member_upgrades WHERE user_id = $1 AND status = 'approved' AND amount > 0`,
+    [userId],
+  ).catch(() => []);
+  const upgradeOf = (u) => ({
+    id: u.id,
+    levelName: u.level_name,
+    fee: Number(u.amount),
+    paid: u.paid_at ? Number(u.payable) : 0,
+    points: u.paid_at ? Number(u.points_redeemed) : 0,
+    method: u.pay_method,
+    reference: u.paid_at ? (u.offline_reference ?? null) : null,
+    paidAt: u.paid_at ?? null,
+    toCollect: !u.paid_at,
+  });
+  const upgradePaid = upgrades.filter((u) => u.paid_at).reduce((n, u) => n + Number(u.payable), 0);
 
   const items = [];
   for (const r of rows) {
@@ -593,6 +611,12 @@ export async function myTeam(userId) {
       complimentary: a.complimentary,
       isPublic: a.isPublic,
       validUntil: a.validUntil ?? null,
+      // a post from a member upgrade: its fee and how it was paid
+      upgrade: (() => {
+        const id = (Array.isArray(a.history) ? a.history : []).find((h) => h?.upgradeId)?.upgradeId;
+        const u = id ? upgrades.find((x) => x.id === id) : null;
+        return u ? upgradeOf(u) : null;
+      })(),
       createdAt: a.createdAt,
       decidedAt: a.decidedAt ?? null,
       colleagues,
@@ -607,7 +631,8 @@ export async function myTeam(userId) {
     memberLevel: levelName,
     appointments: items,
     payments: payments.map(entity),
-    paid,
+    paid: { ...paid, upgrades: upgradePaid, total: Number(paid.total ?? 0) + upgradePaid },
+    upgradePayments: upgrades.filter((u) => u.paid_at).map(upgradeOf),
     owed: owed.due,
   };
 }

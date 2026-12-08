@@ -51,7 +51,7 @@ import {
   waiveChange,
 } from "../services/teamPayments.service.js";
 import { rowToEntity } from "../db/sqlRepository.js";
-import { myPlace, peopleIn, placeCounts } from "../services/places.service.js";
+import { myPlace, peopleIn, personDetails, placeCounts } from "../services/places.service.js";
 import {
   applySchema,
   bodySchema,
@@ -180,13 +180,20 @@ teamsRouter.get(
   run(async (req, res) => sendSuccess(res, { data: await myPlace(req.user.id) })),
 );
 
+// the published members of a body, each with their card details (the phone number only to someone signed in)
 teamsRouter.get(
   "/bodies/:id/members",
+  attachUserIfPresent,
   run(async (req, res) => {
     const scope = typeof req.query.scope === "string" && req.query.scope ? req.query.scope.slice(0, 40) : "all";
     const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 80) : "";
     const offset = Math.max(0, Math.min(10_000, Number(req.query.offset) || 0));
-    sendSuccess(res, { data: await membersUnder(needId(req.params.id), { scope, q, offset }) });
+    const rows = await membersUnder(needId(req.params.id), { scope, q, offset });
+    const details = await personDetails(
+      rows.map((r) => r.userId),
+      { withPhone: Boolean(req.user) },
+    ).catch(() => new Map());
+    sendSuccess(res, { data: rows.map((r) => ({ ...r, person: details.get(r.userId) ?? null })) });
   }),
 );
 

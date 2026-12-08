@@ -186,6 +186,45 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPho
   });
 }
 
+/**
+ * The card details of some people (the same that a place's "Members in" list shows): verified, city, since, what they wrote,
+ * their links, referral code, shared card and rank. The phone number only when `withPhone` (the viewer is signed in).
+ */
+export async function personDetails(ids, { withPhone = false } = {}) {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return new Map();
+  const rows = await sql(
+    `SELECT u.id, u.location, u.mobile, u.is_member, u.is_verified, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
+            to_jsonb(u) -> 'social_links' AS social_links, to_jsonb(u) ->> 'referral_code' AS referral_code,
+            CASE WHEN (to_jsonb(u) ->> 'card_enabled')::boolean THEN to_jsonb(u) ->> 'card_code' END AS card_code,
+            EXISTS (SELECT 1 FROM volunteers v WHERE v.user_id = u.id) AS is_volunteer
+       FROM users u WHERE u.id = ANY($1::uuid[]) AND u.deleted_at IS NULL`,
+    [unique],
+  );
+  const volunteerOnly = new Set(
+    (await Promise.all(rows.filter((u) => u.referral_code && !u.is_member).map(async (u) => ((await isVolunteerOnly(u.id).catch(() => false)) ? u.id : null)))).filter(Boolean),
+  );
+  const ranks = await ranksOf(rows.map((u) => u.id)).catch(() => new Map());
+  return new Map(
+    rows.map((u) => [
+      u.id,
+      {
+        city: String(u.location ?? "").split(",")[0]?.trim() || null,
+        location: u.location ?? null,
+        verified: Boolean(u.is_verified),
+        phone: withPhone ? (u.mobile ?? null) : null,
+        kind: u.is_member ? "Member" : u.is_volunteer ? "Volunteer" : "Devotee",
+        joined: u.created_at,
+        about: u.bio ? String(u.bio).slice(0, 300) : null,
+        links: u.social_links && typeof u.social_links === "object" ? u.social_links : {},
+        referralCode: volunteerOnly.has(u.id) ? null : (u.referral_code ?? null),
+        cardCode: u.card_code ?? null,
+        rank: volunteerOnly.has(u.id) ? null : (ranks.get(u.id) ?? null),
+      },
+    ]),
+  );
+}
+
 /** A signed-in person's own place: the path from the country down to it (ids), or an empty path when nothing matches. */
 export async function myPlace(userId) {
   const [user] = await sql(`SELECT location, to_jsonb(u) ->> 'address' AS address FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL`, [userId]);

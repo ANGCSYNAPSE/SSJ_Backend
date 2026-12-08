@@ -214,6 +214,16 @@ meRouter.get(
         isMainAccount: mainId === user.id,
         // the post they hold from a member upgrade while its year runs: no other upgrade can be asked for until it ends
         upgradeTerm: await termOf(user.id),
+        // the posts they hold in the teams ("President" of "Shimla"), the most senior first, for the top of the profile
+        posts: await sql(
+          `SELECT d.name AS designation, b.name AS place, b.type AS place_type, b.team FROM team_appointments a
+             JOIN designations d ON d.id = a.designation_id JOIN org_bodies b ON b.id = a.body_id
+            WHERE a.user_id = $1 AND a.status = 'approved' AND (a.valid_until IS NULL OR a.valid_until > NOW())
+            ORDER BY d.rank, a.decided_at DESC LIMIT 3`,
+          [user.id],
+        )
+          .then((rows) => rows.map((r) => ({ designation: r.designation, place: r.place, placeType: r.place_type, team: r.team })))
+          .catch(() => []),
         completion: {
           percent: percent(required, missing),
           missingAccount: accountChecks.filter((c) => !c.filled).map((c) => c.key),
