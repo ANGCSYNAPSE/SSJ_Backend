@@ -495,7 +495,8 @@ async function balanceOf(userId) {
 }
 
 /** Everyone who joined without a code: they sit directly under the main account. */
-const UNREFERRED = `u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = u.id)`;
+// Admin accounts are for the admin panel only: they are never placed in the tree or counted in anyone's network.
+const UNREFERRED = `u.deleted_at IS NULL AND u.role <> 'admin' AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = u.id)`;
 
 async function milestonesFor(userId, size) {
   const rows = await sql(
@@ -682,7 +683,7 @@ export async function branch(parentId, rootId = null) {
   const main = await mainAccountId(await readRules());
   const rows = await sql(
     `WITH RECURSIVE kids AS (
-       SELECT r.referred_user_id AS id, r.created_at, TRUE AS via_code FROM referrals r JOIN users u ON u.id = r.referred_user_id AND u.deleted_at IS NULL
+       SELECT r.referred_user_id AS id, r.created_at, TRUE AS via_code FROM referrals r JOIN users u ON u.id = r.referred_user_id AND u.deleted_at IS NULL AND u.role <> 'admin'
         WHERE r.referrer_id = $1
        UNION ALL
        SELECT u.id, u.created_at, FALSE FROM users u WHERE $1::uuid = $2::uuid AND u.id <> $1::uuid AND ${UNREFERRED}
@@ -698,7 +699,7 @@ export async function branch(parentId, rootId = null) {
             (SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED})::int AS points,
             -- a few of the people they invited, for the faces on their card (real photos first)
             (SELECT COALESCE(json_agg(f), '[]'::json) FROM (
-               SELECT x.id, x.full_name AS name, x.avatar_url AS "photoUrl" FROM referrals r2 JOIN users x ON x.id = r2.referred_user_id AND x.deleted_at IS NULL
+               SELECT x.id, x.full_name AS name, x.avatar_url AS "photoUrl" FROM referrals r2 JOIN users x ON x.id = r2.referred_user_id AND x.deleted_at IS NULL AND x.role <> 'admin'
                 WHERE r2.referrer_id = u.id ORDER BY (x.avatar_url IS NULL), r2.created_at LIMIT 5) f) AS faces
        FROM kids k JOIN users u ON u.id = k.id
       ORDER BY k.via_code DESC, network DESC, k.created_at
@@ -881,8 +882,8 @@ export async function roots() {
     const [row] = await sql(
       `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.role, u.created_at,
               ((SELECT COUNT(*) FROM referrals r JOIN users x ON x.id = r.referred_user_id AND x.deleted_at IS NULL WHERE r.referrer_id = u.id)
-                + (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = v.id)))::int AS direct,
-              (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL)::int AS network,
+                + (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL AND v.role <> 'admin' AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = v.id)))::int AS direct,
+              (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL AND v.role <> 'admin')::int AS network,
               (SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED})::int AS points
          FROM users u WHERE u.id = $1`,
       [main],
