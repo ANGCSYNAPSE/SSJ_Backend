@@ -666,7 +666,14 @@ export async function summaryFor(userId, { forAdmin = false } = {}) {
  * `rootId` is whose tree it is (null for the admin, who may open any).
  */
 export async function branch(parentId, rootId = null) {
-  if (rootId && parentId !== rootId) {
+  // under the main account: also everyone who joined without a code
+  const main = await mainAccountId(await readRules());
+  if (rootId && parentId !== rootId && rootId === main) {
+    // the main account is at the top of the whole tree: every active member is somewhere below it, including those who
+    // joined without a code (who have no "invited by" link to walk up)
+    const [member] = await sql(`SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL AND role <> 'admin'`, [parentId]);
+    if (!member) throw ApiError.notFound("Not found.");
+  } else if (rootId && parentId !== rootId) {
     const [inside] = await sql(
       `WITH RECURSIVE up(id, level) AS (
          SELECT r.referrer_id, 1 FROM referrals r WHERE r.referred_user_id = $2
@@ -679,8 +686,6 @@ export async function branch(parentId, rootId = null) {
     // not in their tree: answered as if it did not exist
     if (!inside) throw ApiError.notFound("Not found.");
   }
-  // under the main account: also everyone who joined without a code
-  const main = await mainAccountId(await readRules());
   const rows = await sql(
     `WITH RECURSIVE kids AS (
        SELECT r.referred_user_id AS id, r.created_at, TRUE AS via_code FROM referrals r JOIN users u ON u.id = r.referred_user_id AND u.deleted_at IS NULL AND u.role <> 'admin'
