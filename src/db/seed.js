@@ -37,7 +37,8 @@ const ADMIN = {
     linkedin: "https://www.linkedin.com/",
     instagram: "https://www.instagram.com/",
   },
-  referral_code: "SJP75S8R",
+  // Admins have no referral code (migration 076): they are not part of the website or the referral tree.
+  referral_code: null,
   // The admin works only in the admin panel and is not a website member, so it has no membership number.
   member_no: null,
 };
