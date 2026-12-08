@@ -140,9 +140,10 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) 
   if (!here.length) return [];
   const placeOfId = new Map(here.map((p) => [p.id, p.placeId]));
   const rows = await sql(
-    `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
+    `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
             to_jsonb(u) -> 'social_links' AS social_links, to_jsonb(u) ->> 'referral_code' AS referral_code,
-            CASE WHEN (to_jsonb(u) ->> 'card_enabled')::boolean THEN to_jsonb(u) ->> 'card_code' END AS card_code
+            CASE WHEN (to_jsonb(u) ->> 'card_enabled')::boolean THEN to_jsonb(u) ->> 'card_code' END AS card_code,
+            EXISTS (SELECT 1 FROM volunteers v WHERE v.user_id = u.id) AS is_volunteer
        FROM users u
       WHERE u.id = ANY($1::uuid[]) AND ($2::text = '' OR u.full_name ILIKE '%' || $2 || '%' OR u.location ILIKE '%' || $2 || '%')
       ORDER BY u.is_member DESC, u.full_name
@@ -166,6 +167,10 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0 } = {}) 
       place: path.slice(1).map((b) => b.name).join(" / ") || null,
       placeId: placeId ?? null,
       isMember: Boolean(u.is_member),
+      // registered as a volunteer; everyone else who is not a member is a devotee
+      isVolunteer: Boolean(u.is_volunteer),
+      verified: Boolean(u.is_verified),
+      kind: u.is_member ? "Member" : u.is_volunteer ? "Volunteer" : "Devotee",
       since: u.created_at,
       bio: u.bio ? String(u.bio).slice(0, 300) : null,
       // the links they put on their profile, their code (its QR opens the registration with it filled in), and their shared card

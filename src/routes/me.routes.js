@@ -391,10 +391,16 @@ meRouter.patch(
     const changesEmail = email !== undefined && email !== user.email;
     const changesMobile = mobile !== undefined && mobile !== user.mobile;
 
-    if ((changesEmail || changesMobile) && user.role !== "admin") {
-      throw ApiError.forbidden("Changing the email or mobile number needs a verification step that is not available yet.");
+    if (changesEmail && user.role !== "admin") {
+      throw ApiError.forbidden("Changing the email needs a verification step that is not available yet.");
     }
-    if (changesEmail || changesMobile) await requireCurrentPassword(user.id, user.email, currentPassword);
+    // a new mobile number is theirs to set: it is then unverified until they confirm it with a code. The current password is
+    // asked for when the account has one (an account made with Google may not).
+    if (changesEmail) await requireCurrentPassword(user.id, user.email, currentPassword);
+    else if (changesMobile) {
+      const record = await UserModel.findByEmailWithPassword(user.email);
+      if (record?.passwordHash) await requireCurrentPassword(user.id, user.email, currentPassword);
+    }
 
     const conflicts = [];
     if (changesEmail) {
@@ -420,6 +426,14 @@ meRouter.patch(
       throw error;
     }
 
+    if (changesMobile) {
+      await sql(`UPDATE users SET mobile_verified_at = NULL WHERE id = $1`, [user.id]);
+      await sql(`DELETE FROM mobile_otps WHERE user_id = $1`, [user.id]).catch(() => {});
+      updated = { ...updated, mobileVerified: false, mobileVerifiedAt: null };
+      sendSecurityNoticeEmail({ to: user.email, fullName: user.fullName, what: "mobile number", detail: `now ending ${String(mobile).slice(-3)}` }).catch((error) =>
+        console.error("[mail] security notice failed:", error.message),
+      );
+    }
     // The old address is told, so a change made by someone else does not go unnoticed.
     if (changesEmail) {
       sendSecurityNoticeEmail({ to: user.email, fullName: user.fullName, what: "sign-in email", detail: `now ${email}` }).catch((error) =>
