@@ -7,16 +7,19 @@ import { confirmPayment, createRazorpayOrder, refundRazorpayPayment, verifyPayme
 import { confirm as confirmPoints, planPayment, refund as refundPoints, release as releasePoints, reserve as reservePoints } from "./wallet.service.js";
 
 /**
- * Member upgrades (migration 068). Everyone who registers is a normal member. A member picks a member level (National, State,
- * District, ... Village member), pays its fee, points may pay part of it, and the team approves or declines:
+ * Member upgrades (migrations 068, 077). Everyone who registers is a normal member. A member chooses where they will serve
+ * (the place gives the member level: National, State, District, ... Village member) and a designation, and sends a request.
+ * Nothing is paid until the team has looked at it:
  *
- *   order()    the price is worked out here (the level's price, less what their current level cost); points are held
- *   paid()     the money is in (browser, webhook, or the team recording an offline payment): the points are spent, the
- *              request waits for the team, and the team sees it in the admin bell and menu
- *   approve()  only now does the person's level change
- *   decline()  the money goes back through Razorpay (or is marked for the team to return by hand) and so do the points
+ *   request()  the member asks: place, level, designation, a note. It waits for the team (admin bell and menu)
+ *   accept()   the team approves it and sets the fee (suggested: the level's price, less what their current level cost).
+ *              No fee: the upgrade is done at once
+ *   pay()      the member pays that fee; points may pay part of it (held until the payment finishes)
+ *   markPaid() the money is in (browser, webhook, or the team recording an offline payment): the upgrade is done
+ *   decline()  the team says no, at any step; anything paid goes back
  *
- * The levels, their order and prices are the admin's (app_settings 'member_levels'); a request keeps the price it was made at.
+ * Requests made the old way (paid before the team saw them) still wait in pending_approval for approve().
+ * The levels, their order and prices are the admin's (app_settings 'member_levels').
  */
 
 const SETTINGS_KEY = "member_levels";
@@ -34,6 +37,9 @@ export const DEFAULT_LEVELS = [
   { key: "colony", name: "Colony Member", hindi: "कॉलोनी सदस्य", price: 3100, enabled: true },
   { key: "village", name: "Village Member", hindi: "ग्राम सदस्य", price: 1100, enabled: true },
 ];
+
+/** The posts a member can ask for, in any team and at any place (the same list everywhere for now). */
+export const DESIGNATIONS = ["President", "Vice President", "General Secretary", "Secretary", "Trustee", "Member"];
 
 const isMissing = (error) => error?.code === "42P01" || error?.code === "42703";
 
@@ -87,6 +93,8 @@ const publicRow = (row) => {
   const r = rowToEntity(row);
   return {
     id: r.id,
+    designation: r.designation ?? null,
+    acceptedAt: r.acceptedAt ?? null,
     level: r.levelKey,
     levelName: r.levelName,
     fromLevel: r.fromLevel,
@@ -121,15 +129,16 @@ export async function myUpgrades(userId) {
       current: now ? { key: now.key, name: now.name, hindi: now.hindi } : current ? { key: current, name: current, hindi: null } : null,
       credit,
       paymentsPaused: env.paymentsPaused,
+      designations: DESIGNATIONS,
       levels: levels
         .filter((l) => l.enabled)
-        .map((l) => ({ ...l, amount: Math.max(0, l.price - credit), available: !now || l.rank < now.rank })),
+        .map((l) => ({ ...l, amount: now && l.rank < now.rank ? Math.max(0, l.price - credit) : l.price, available: true })),
       requests: rows.map(publicRow),
-      open: rows.map(publicRow).find((r) => r.status === "pending_payment" || r.status === "pending_approval") ?? null,
+      open: rows.map(publicRow).find((r) => OPEN.includes(r.status)) ?? null,
     };
   } catch (error) {
     if (!isMissing(error)) throw error;
-    return { current: null, credit: 0, paymentsPaused: env.paymentsPaused, levels: levels.filter((l) => l.enabled).map((l) => ({ ...l, amount: l.price, available: true })), requests: [], open: null, unavailable: true };
+    return { current: null, credit: 0, paymentsPaused: env.paymentsPaused, designations: DESIGNATIONS, levels: levels.filter((l) => l.enabled).map((l) => ({ ...l, amount: l.price, available: true })), requests: [], open: null, unavailable: true };
   }
 }
 
@@ -142,89 +151,96 @@ async function audit(actorId, action, entityId, detail) {
   ]).catch(() => {});
 }
 
-/** An unfinished request of theirs is dropped before a new one starts (its held points are let go). */
-async function dropUnpaid(userId) {
-  const rows = await sql(
-    `UPDATE member_upgrades SET status = 'cancelled', failure_reason = COALESCE(failure_reason, 'Replaced by a new request')
-      WHERE user_id = $1 AND status = 'pending_payment' RETURNING razorpay_order_id`,
-    [userId],
-  );
-  for (const r of rows) if (r.razorpay_order_id) await releasePoints("upgrade", r.razorpay_order_id);
-}
+const OPEN = ["requested", "pending_payment", "pending_approval"];
 
 /**
- * Starts an upgrade. Online: a Razorpay order for what is left after points (held until the payment finishes). While online
- * payment is paused: the request is saved for the team to collect the fee offline (points can then not be used, as they would
- * be held for longer than a payment window).
+ * A member asks to serve at a place, as a designation. Nothing is paid yet: the team looks at it first and sets the fee.
+ * The price and credit are kept as the team's suggestion (the level's price, less what their current level cost when this
+ * is a bigger level than the one they hold).
  */
-export async function order(user, { level: key, area, note, points }) {
+export async function request(user, { level: key, area, designation, note }) {
   const levels = await readLevels();
   const level = levelOf(levels, key);
   if (!level || !level.enabled) throw ApiError.badRequest("This member level is not open just now.");
-  const { current, credit } = await creditFor(user.id);
-  const now = levelOf(levels, current);
-  if (now && level.rank >= now.rank) throw ApiError.badRequest(`You are already a ${now.name}. Choose a bigger level to upgrade.`);
-  const [waiting] = await sql(`SELECT id FROM member_upgrades WHERE user_id = $1 AND status = 'pending_approval'`, [user.id]);
-  if (waiting) throw ApiError.conflict("Your earlier upgrade is waiting for the team's approval. You can ask for another once it is decided.");
-  await dropUnpaid(user.id);
-
-  const amount = Math.max(0, level.price - credit);
-  const base = { userId: user.id, levelKey: level.key, levelName: level.name, fromLevel: current, area: area || null, note: note || null, price: level.price, credit, amount };
-
-  // nothing to pay (their current level already covers it): straight to the team
-  if (amount === 0) {
-    const [row] = await sql(
-      `INSERT INTO member_upgrades (user_id, level_key, level_name, from_level, area, note, price, credit, amount, payable, status, pay_method, paid_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, 0, 'pending_approval', 'offline', NOW()) RETURNING *`,
-      [base.userId, base.levelKey, base.levelName, base.fromLevel, base.area, base.note, base.price, base.credit],
+  if (!DESIGNATIONS.includes(designation)) throw ApiError.badRequest("Choose a designation.");
+  const [open] = await sql(`SELECT status FROM member_upgrades WHERE user_id = $1 AND status = ANY($2::text[])`, [user.id, OPEN]);
+  if (open) {
+    throw ApiError.conflict(
+      open.status === "requested"
+        ? "Your earlier request is with the team. You can send another once it is decided, or cancel it first."
+        : open.status === "pending_payment"
+          ? "Your earlier request was approved and is waiting for its fee. Pay it or cancel it before asking again."
+          : "Your earlier upgrade is waiting for the team's approval. You can ask for another once it is decided.",
     );
-    return { request: publicRow(row), checkout: null };
   }
+  const { current, credit: paid } = await creditFor(user.id);
+  const now = levelOf(levels, current);
+  const credit = now && level.rank < now.rank ? Math.min(paid, level.price) : 0;
+  const [row] = await sql(
+    `INSERT INTO member_upgrades (user_id, level_key, level_name, from_level, area, designation, note, price, credit, amount, payable, status, pay_method)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 0, 'requested', $10) RETURNING *`,
+    [user.id, level.key, level.name, current, area || null, designation, note || null, level.price, credit, env.paymentsPaused ? "offline" : "online"],
+  );
+  await audit(user.id, "upgrade.request", row.id, { level: level.key, designation, area: area || null });
+  return publicRow(row);
+}
+
+/**
+ * The member pays the fee the team set. Online: a Razorpay order for what is left after points (held until the payment
+ * finishes); a new attempt replaces an unfinished one. While online payment is paused the team collects it offline.
+ */
+export async function pay(user, id, { points }) {
+  const [row] = await sql(`SELECT * FROM member_upgrades WHERE id = $1 AND user_id = $2`, [id, user.id]);
+  if (!row) throw ApiError.notFound("Request not found.");
+  if (row.status !== "pending_payment" || !row.accepted_at) throw ApiError.badRequest("This request is not waiting for a payment.");
+  const amount = Number(row.amount);
+  // an earlier attempt's held points are let go before a new one
+  if (row.razorpay_order_id) await releasePoints("upgrade", row.razorpay_order_id);
 
   if (env.paymentsPaused) {
-    if (points) throw ApiError.badRequest("Points can be used when paying online. Online payment is paused just now: ask without points, and the team will collect the fee.");
-    const [row] = await sql(
-      `INSERT INTO member_upgrades (user_id, level_key, level_name, from_level, area, note, price, credit, amount, payable, status, pay_method)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::int, $9::int, 'pending_payment', 'offline') RETURNING *`,
-      [base.userId, base.levelKey, base.levelName, base.fromLevel, base.area, base.note, base.price, base.credit, amount],
+    if (points) throw ApiError.badRequest("Points can be used when paying online. Online payment is paused just now: the team will collect the fee.");
+    const [r] = await sql(
+      `UPDATE member_upgrades SET pay_method = 'offline', razorpay_order_id = NULL, points_redeemed = 0, points_discount = 0, payable = amount
+        WHERE id = $1 AND status = 'pending_payment' RETURNING *`,
+      [id],
     );
-    return { request: publicRow(row), checkout: null };
+    return { request: publicRow(r ?? row), checkout: null };
   }
 
   const plan = await planPayment(user, "upgrade", amount, points);
   const payable = plan ? plan.payable : amount;
-  const receipt = `SJ-UPG-${user.id.slice(0, 8)}-${Date.now()}`;
   const rz = await createRazorpayOrder({
     amountInPaise: Math.round(payable * 100),
-    receipt,
+    receipt: `SJ-UPG-${user.id.slice(0, 8)}-${Date.now()}`,
     notes: {
       app: APP,
       purpose: PAYMENT_PURPOSE_UPGRADE,
       user_id: user.id,
-      level: level.key,
+      level: row.level_key,
       ...(plan ? { amount: String(amount), points: String(plan.points), points_discount: String(plan.discount) } : {}),
     },
   });
   if (plan) await reservePoints(user.id, "upgrade", rz.id, plan);
-  let row;
+  let updated;
   try {
-    [row] = await sql(
-      `INSERT INTO member_upgrades (user_id, level_key, level_name, from_level, area, note, price, credit, amount, points_redeemed, points_discount, payable, status, pay_method, razorpay_order_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'pending_payment', 'online', $13) RETURNING *`,
-      [base.userId, base.levelKey, base.levelName, base.fromLevel, base.area, base.note, base.price, base.credit, amount, plan?.points ?? 0, plan?.discount ?? 0, payable, rz.id],
+    [updated] = await sql(
+      `UPDATE member_upgrades SET pay_method = 'online', razorpay_order_id = $2, points_redeemed = $3, points_discount = $4, payable = $5, failure_reason = NULL
+        WHERE id = $1 AND status = 'pending_payment' RETURNING *`,
+      [id, rz.id, plan?.points ?? 0, plan?.discount ?? 0, payable],
     );
+    if (!updated) throw ApiError.conflict("This request changed a moment ago. Please refresh.");
   } catch (error) {
     if (plan) await releasePoints("upgrade", rz.id);
     throw error;
   }
   return {
-    request: publicRow(row),
+    request: publicRow(updated),
     checkout: {
       orderId: rz.id,
       amount: rz.amount,
       currency: rz.currency,
       keyId: env.razorpay.keyId,
-      label: `${level.name} upgrade`,
+      label: `${row.level_name} upgrade`,
       prefill: { name: user.fullName, email: user.email, contact: user.mobile },
       price: amount,
       points: plan?.points ?? 0,
@@ -234,15 +250,86 @@ export async function order(user, { level: key, area, note, points }) {
   };
 }
 
-/** The money for an upgrade is in. Idempotent: the browser and the webhook may both report it. */
+/** The person's level moves up to the one they were approved for (never down: a smaller level keeps the bigger one). */
+async function applyLevel(row) {
+  const levels = await readLevels();
+  const next = levelOf(levels, row.level_key);
+  const [u] = await sql(`SELECT member_level FROM users WHERE id = $1`, [row.user_id]);
+  const now = levelOf(levels, u?.member_level);
+  if (!u?.member_level || !now || (next && next.rank < now.rank)) {
+    await sql(`UPDATE users SET member_level = $2, member_level_at = NOW() WHERE id = $1`, [row.user_id, row.level_key]);
+  }
+}
+
+const postOf = (row) => `${row.designation && row.designation !== "Member" ? `${row.designation}, ` : ""}${row.level_name}${row.area ? ` (${row.area})` : ""}`;
+
+/** The upgrade is done (approved and paid, or approved with no fee): their level changes and they are told. */
+async function complete(row) {
+  await applyLevel(row);
+  await NotificationModel.notify(row.user_id, {
+    kind: "success",
+    category: "system",
+    title: `You are now ${row.designation && row.designation !== "Member" ? `${row.designation}, ` : "a "}${row.level_name}`,
+    message: `Your request to serve as ${postOf(row)} is complete. Jai Shri Shyam!`,
+    link: "/profile#upgrade",
+    dedupeKey: `upgrade-approved:${row.id}`,
+  });
+}
+
+/**
+ * The team approves a request and sets its fee (what the member will pay; points can pay part of it). With no fee the
+ * upgrade is done at once; otherwise the member is told to pay.
+ */
+export async function accept(id, adminId, { amount, note }) {
+  const fee = Math.max(0, Math.floor(Number(amount) || 0));
+  const [row] = await sql(
+    `UPDATE member_upgrades
+        SET status = CASE WHEN $3::int = 0 THEN 'approved' ELSE 'pending_payment' END,
+            amount = $3::int, payable = $3::int, points_redeemed = 0, points_discount = 0,
+            accepted_at = NOW(), accepted_by = $2, admin_note = $4,
+            paid_at = CASE WHEN $3::int = 0 THEN NOW() ELSE NULL END,
+            decided_by = CASE WHEN $3::int = 0 THEN $2::uuid ELSE NULL END,
+            decided_at = CASE WHEN $3::int = 0 THEN NOW() ELSE NULL END
+      WHERE id = $1 AND status = 'requested' RETURNING *`,
+    [id, adminId, fee, note || null],
+  );
+  if (!row) throw ApiError.badRequest("Only a new request can be approved here. Please refresh.");
+  await audit(adminId, "upgrade.accept", row.id, { level: row.level_key, designation: row.designation, fee, user: row.user_id });
+  if (fee === 0) {
+    await complete(row);
+  } else {
+    await NotificationModel.notify(row.user_id, {
+      kind: "success",
+      category: "payment",
+      title: "Your request was approved",
+      message: `The team approved you as ${postOf(row)}. Pay the fee of ₹${fee.toLocaleString("en-IN")} to complete it${env.paymentsPaused ? ": the team will contact you to collect it" : ""}.${note ? ` ${note}` : ""}`,
+      link: "/profile#upgrade",
+      dedupeKey: `upgrade-accepted:${row.id}`,
+    });
+  }
+  return publicRow(row);
+}
+
+/**
+ * The money for an upgrade is in. Idempotent: the browser and the webhook may both report it. A request the team already
+ * approved is done now; an old one (paid before the team saw it) waits for approve().
+ */
 export async function markPaid(orderId, paymentId) {
   const [row] = await sql(
-    `UPDATE member_upgrades SET status = 'pending_approval', razorpay_payment_id = COALESCE($2, razorpay_payment_id), paid_at = COALESCE(paid_at, NOW()), failure_reason = NULL
+    `UPDATE member_upgrades
+        SET status = CASE WHEN accepted_at IS NOT NULL THEN 'approved' ELSE 'pending_approval' END,
+            decided_at = CASE WHEN accepted_at IS NOT NULL THEN NOW() ELSE decided_at END,
+            decided_by = CASE WHEN accepted_at IS NOT NULL THEN accepted_by ELSE decided_by END,
+            razorpay_payment_id = COALESCE($2, razorpay_payment_id), paid_at = COALESCE(paid_at, NOW()), failure_reason = NULL
       WHERE razorpay_order_id = $1 AND status IN ('pending_payment', 'cancelled') RETURNING *`,
     [orderId, paymentId ?? null],
   );
   if (!row) return null;
   if (row.points_redeemed > 0) await confirmPoints("upgrade", orderId);
+  if (row.status === "approved") {
+    await complete(row);
+    return publicRow(row);
+  }
   await NotificationModel.notify(row.user_id, {
     kind: "success",
     category: "payment",
@@ -280,7 +367,7 @@ export async function verify(userId, { razorpay_order_id: orderId, razorpay_paym
 /** They drop a request they have not paid for (its held points are let go). */
 export async function cancel(userId, id) {
   const [row] = await sql(
-    `UPDATE member_upgrades SET status = 'cancelled', failure_reason = 'Cancelled by the member' WHERE id = $1 AND user_id = $2 AND status = 'pending_payment' RETURNING *`,
+    `UPDATE member_upgrades SET status = 'cancelled', failure_reason = 'Cancelled by the member' WHERE id = $1 AND user_id = $2 AND status IN ('requested', 'pending_payment') RETURNING *`,
     [id, userId],
   );
   if (!row) throw ApiError.badRequest("Only a request that has not been paid for can be cancelled.");
@@ -295,12 +382,13 @@ export async function adminList({ status = null, limit = 100 } = {}) {
     `SELECT m.*, u.full_name, u.email, u.mobile, u.avatar_url, d.full_name AS decided_by_name
        FROM member_upgrades m JOIN users u ON u.id = m.user_id LEFT JOIN users d ON d.id = m.decided_by
       WHERE ($1::text IS NULL OR m.status = $1)
-      ORDER BY CASE m.status WHEN 'pending_approval' THEN 0 WHEN 'pending_payment' THEN 1 ELSE 2 END, m.created_at DESC
+      ORDER BY CASE m.status WHEN 'requested' THEN 0 WHEN 'pending_approval' THEN 1 WHEN 'pending_payment' THEN 2 ELSE 3 END, m.created_at DESC
       LIMIT ${Math.min(500, Number(limit) || 100)}`,
     [status],
   );
   const [counts] = await sql(
-    `SELECT COUNT(*) FILTER (WHERE status = 'pending_approval')::int AS pending_approval,
+    `SELECT COUNT(*) FILTER (WHERE status = 'requested')::int AS requested,
+            COUNT(*) FILTER (WHERE status = 'pending_approval')::int AS pending_approval,
             COUNT(*) FILTER (WHERE status = 'pending_payment')::int AS pending_payment,
             COUNT(*) FILTER (WHERE status = 'approved')::int AS approved,
             COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected,
@@ -309,9 +397,10 @@ export async function adminList({ status = null, limit = 100 } = {}) {
        FROM member_upgrades`,
   );
   return {
-    counts: { pendingApproval: counts.pending_approval, pendingPayment: counts.pending_payment, approved: counts.approved, rejected: counts.rejected, collected: counts.collected, points: counts.points },
+    counts: { requested: counts.requested, pendingApproval: counts.pending_approval, pendingPayment: counts.pending_payment, approved: counts.approved, rejected: counts.rejected, collected: counts.collected, points: counts.points },
     items: rows.map((r) => ({
       ...publicRow(r),
+      suggested: Math.max(0, Number(r.price) - Number(r.credit)),
       user: { id: r.user_id, name: r.full_name, email: r.email, mobile: r.mobile, avatarUrl: r.avatar_url },
       decidedBy: r.decided_by_name,
       paymentId: r.razorpay_payment_id,
@@ -329,16 +418,8 @@ export async function approve(id, adminId, note) {
     [id, adminId, note || null],
   );
   if (!row) throw ApiError.badRequest("Only a paid request waiting for approval can be approved.");
-  await sql(`UPDATE users SET member_level = $2, member_level_at = NOW() WHERE id = $1`, [row.user_id, row.level_key]);
   await audit(adminId, "upgrade.approve", row.id, { level: row.level_key, user: row.user_id });
-  await NotificationModel.notify(row.user_id, {
-    kind: "success",
-    category: "system",
-    title: `You are now a ${row.level_name}`,
-    message: `Your upgrade to ${row.level_name}${row.area ? ` (${row.area})` : ""} was approved. Jai Shri Shyam!`,
-    link: "/profile#upgrade",
-    dedupeKey: `upgrade-approved:${row.id}`,
-  });
+  await complete(row);
   return publicRow(row);
 }
 
@@ -348,7 +429,7 @@ export async function approve(id, adminId, note) {
  */
 export async function decline(id, adminId, reason) {
   const [before] = await sql(`SELECT * FROM member_upgrades WHERE id = $1`, [id]);
-  if (!before || !["pending_payment", "pending_approval"].includes(before.status)) throw ApiError.badRequest("Only an open request can be declined.");
+  if (!before || !OPEN.includes(before.status)) throw ApiError.badRequest("Only an open request can be declined.");
 
   // the money first: if Razorpay refuses, nothing changes and the team can try again
   let refundId = null;
@@ -375,7 +456,7 @@ export async function decline(id, adminId, reason) {
 
   const [row] = await sql(
     `UPDATE member_upgrades SET status = 'rejected', decided_by = $2, decided_at = NOW(), admin_note = $3, refund_id = $4, refund_status = $5, refunded_amount = $6
-      WHERE id = $1 AND status IN ('pending_payment', 'pending_approval') RETURNING *`,
+      WHERE id = $1 AND status IN ('requested', 'pending_payment', 'pending_approval') RETURNING *`,
     [id, adminId, reason, refundId, refundStatus, refunded],
   );
   if (!row) throw ApiError.conflict("This request was decided a moment ago. Please refresh.");
@@ -394,7 +475,7 @@ export async function decline(id, adminId, reason) {
   await NotificationModel.notify(row.user_id, {
     kind: "warning",
     category: "system",
-    title: `Upgrade to ${row.level_name} not approved`,
+    title: `Your request for ${row.designation && row.designation !== "Member" ? `${row.designation}, ` : ""}${row.level_name} was not approved`,
     message: `${reason}${parts.length ? ` ${parts.join(", and ")}.` : ""}`,
     link: "/profile#upgrade",
     dedupeKey: `upgrade-declined:${row.id}`,
@@ -405,18 +486,24 @@ export async function decline(id, adminId, reason) {
 /** The team collected the fee offline (while online payment is paused): the request goes to approval. */
 export async function recordOffline(id, adminId, reference) {
   const [row] = await sql(
-    `UPDATE member_upgrades SET status = 'pending_approval', pay_method = 'offline', paid_at = NOW(), offline_reference = $2
+    `UPDATE member_upgrades
+        SET status = CASE WHEN accepted_at IS NOT NULL THEN 'approved' ELSE 'pending_approval' END,
+            decided_at = CASE WHEN accepted_at IS NOT NULL THEN NOW() ELSE decided_at END,
+            decided_by = CASE WHEN accepted_at IS NOT NULL THEN $3::uuid ELSE decided_by END,
+            pay_method = 'offline', paid_at = NOW(), offline_reference = $2,
+            points_redeemed = 0, points_discount = 0, payable = amount
       WHERE id = $1 AND status = 'pending_payment' AND razorpay_order_id IS NULL RETURNING *`,
-    [id, reference],
+    [id, reference, adminId],
   );
-  if (!row) throw ApiError.badRequest("Only an unpaid request without an online payment can be marked paid here.");
+  if (!row) throw ApiError.badRequest("Only a request waiting for its fee, that the member has not started paying online, can be marked paid here.");
   await audit(adminId, "upgrade.record_payment", row.id, { reference, amount: Number(row.payable) });
+  if (row.status === "approved") await complete(row);
   return publicRow(row);
 }
 
-/** For the admin bell and menu: how many paid requests wait for a decision. */
+/** For the admin bell and menu: how many requests wait for a decision (new ones, and old paid ones). */
 export async function waitingCount() {
-  const [row] = await sql(`SELECT COUNT(*)::int AS n FROM member_upgrades WHERE status = 'pending_approval'`).catch(() => [{ n: 0 }]);
+  const [row] = await sql(`SELECT COUNT(*)::int AS n FROM member_upgrades WHERE status IN ('requested', 'pending_approval')`).catch(() => [{ n: 0 }]);
   return row?.n ?? 0;
 }
 

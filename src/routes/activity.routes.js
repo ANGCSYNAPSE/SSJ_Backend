@@ -58,11 +58,12 @@ adminActivityRouter.get(
         ORDER BY COALESCE(r.cancelled_at, r.created_at) DESC LIMIT 10`,
     ).catch(() => []);
     rows.push(...joins);
-    // paid member upgrades waiting for the team's decision (kept apart: the table only exists after migration 068)
+    // member upgrade requests waiting for the team: new ones, and old ones paid first (the table only exists after migration 068)
     const upgrades = await sql(
-      `SELECT 'upgrade' AS kind, m.id::text AS id, u.full_name AS who, m.level_name AS detail, m.payable AS amount, COALESCE(m.paid_at, m.created_at) AS at
+      `SELECT 'upgrade' AS kind, m.id::text AS id, u.full_name AS who, m.level_name AS detail, m.payable AS amount, COALESCE(m.paid_at, m.created_at) AS at,
+              m.status AS role, m.area AS event_id
          FROM member_upgrades m JOIN users u ON u.id = m.user_id
-        WHERE m.status = 'pending_approval' ORDER BY m.paid_at DESC NULLS LAST LIMIT 10`,
+        WHERE m.status IN ('requested', 'pending_approval') ORDER BY COALESCE(m.paid_at, m.created_at) DESC LIMIT 10`,
     ).catch(() => []);
     rows.push(...upgrades);
     rows.sort((a, b) => new Date(b.at) - new Date(a.at));
@@ -75,7 +76,12 @@ adminActivityRouter.get(
         case "event_cancel":
           return { title: `${row.who} cancelled`, detail: row.detail, link: `/events/${row.event_id}/manage` };
         case "upgrade":
-          return { title: `${row.who} wants to be a ${row.detail}`, detail: `Paid ₹${Number(row.amount).toLocaleString("en-IN")} · waiting for approval`, link: "/upgrades" };
+          return {
+            title: `${row.who} wants to be a ${row.detail}`,
+            // for an upgrade, role is its status and event_id its place
+            detail: row.role === "requested" ? `${row.event_id ? `${row.event_id} · ` : ""}new request: approve it and set the fee` : `Paid ₹${Number(row.amount).toLocaleString("en-IN")} · waiting for approval`,
+            link: "/upgrades",
+          };
         case "signup":
           return { title: `${row.who} joined`, detail: "New member", link: "/verification" };
         case "registration":

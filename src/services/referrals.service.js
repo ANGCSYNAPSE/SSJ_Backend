@@ -156,8 +156,8 @@ export async function creditMainAccount(newUserIds, rules, offer = null) {
   return sql(
     `INSERT INTO referral_ledger (user_id, kind, points, related_user_id, source_user_id, reason, credit_key)
      SELECT $1::uuid, 'network', $2::int, n.id, (SELECT r.referrer_id FROM referrals r WHERE r.referred_user_id = n.id),
-            CASE WHEN $4::int IS NULL THEN 'Platform reward: a new registration'
-                 ELSE 'Platform reward: a new registration with a ' || $4::int || '-point offer code' END, 'network:' || n.id
+            CASE WHEN $4::int IS NULL THEN 'Referral reward: a new member joined'
+                 ELSE 'Referral reward: a new member joined with a ' || $4::int || '-point offer code' END, 'network:' || n.id
        FROM users n
       WHERE n.deleted_at IS NULL AND n.id <> $1::uuid AND ($3::uuid[] IS NULL OR n.id = ANY($3::uuid[]))
      ON CONFLICT (credit_key) DO NOTHING
@@ -195,6 +195,11 @@ export async function welcomeToNetwork(userId) {
     const rules = await readRules();
     const [welcomed] = await creditWelcome([userId], rules);
     await creditMainAccount([userId], rules);
+    // a new person anywhere is one more in the main account's network: its rank may move up
+    const main = await mainAccountId(rules);
+    if (main) await awardMilestones([main], rules).catch((error) => {
+      if (!isMissingSchema(error)) console.error("[referral] milestones:", error.message);
+    });
     if (welcomed) {
       await NotificationModel.notify(userId, {
         kind: "success",
@@ -317,9 +322,14 @@ export async function creditChain(newUserIds, rules) {
  * admin changes the targets). A milestone, once reached, stays reached.
  */
 export async function awardMilestones(userIds, rules) {
+  // the main account's network is everyone: those who joined without a code sit directly under it, with all below them
+  const main = await mainAccountId(rules);
   const won = await sql(
     `WITH RECURSIVE down(owner, id, depth) AS (
        SELECT r.referrer_id, r.referred_user_id, 1 FROM referrals r WHERE $1::uuid[] IS NULL OR r.referrer_id = ANY($1::uuid[])
+       UNION ALL
+       SELECT $3::uuid, u.id, 1 FROM users u
+        WHERE $3::uuid IS NOT NULL AND ($1::uuid[] IS NULL OR $3::uuid = ANY($1::uuid[])) AND u.id <> $3::uuid AND ${UNREFERRED}
        UNION ALL
        SELECT d.owner, r.referred_user_id, d.depth + 1 FROM down d JOIN referrals r ON r.referrer_id = d.id WHERE d.depth < ${DEPTH}
      ),
@@ -339,7 +349,7 @@ export async function awardMilestones(userIds, rules) {
      )
      SELECT won.user_id, won.milestone_id, won.network_size, m.name, m.level, m.points, m.benefits, m.tier
        FROM won JOIN referral_milestones m ON m.id = won.milestone_id`,
-    [userIds, rules.milestoneBasis],
+    [userIds, rules.milestoneBasis, main],
   );
   const paying = won.filter((w) => w.points > 0);
   if (paying.length) {
@@ -436,9 +446,11 @@ export async function redeem(code, userId) {
     });
   }
 
-  // everyone above the new person now has a bigger network
+  // everyone above the new person now has a bigger network, and so has the main account at the top of the whole tree
   const upline = await uplineOf(userId).catch(() => []);
-  if (upline.length) await awardMilestones(upline.map((u) => u.id), rules).catch((error) => {
+  const main = await mainAccountId(rules).catch(() => null);
+  const above = [...new Set([...upline.map((u) => u.id), ...(main ? [main] : [])])];
+  if (above.length) await awardMilestones(above, rules).catch((error) => {
     if (!isMissingSchema(error)) console.error("[referral] milestones:", error.message);
   });
   return true;
@@ -461,14 +473,18 @@ export async function uplineOf(userId) {
 
 /** How many people are below `userId` at each depth (index 0 = their own referrals). */
 async function levelsOf(userId) {
+  const main = await mainAccountId(await readRules());
   const rows = await sql(
     `WITH RECURSIVE down(id, depth) AS (
        SELECT r.referred_user_id, 1 FROM referrals r WHERE r.referrer_id = $1
        UNION ALL
+       -- the main account: everyone who joined without a code is its own first row, and all below them follow
+       SELECT u.id, 1 FROM users u WHERE $1::uuid = $2::uuid AND u.id <> $1::uuid AND ${UNREFERRED}
+       UNION ALL
        SELECT r.referred_user_id, d.depth + 1 FROM down d JOIN referrals r ON r.referrer_id = d.id WHERE d.depth < ${DEPTH}
      )
-     SELECT d.depth, COUNT(*)::int AS n FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL GROUP BY d.depth ORDER BY d.depth`,
-    [userId],
+     SELECT d.depth, COUNT(*)::int AS n FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL AND x.role <> 'admin' GROUP BY d.depth ORDER BY d.depth`,
+    [userId, main],
   );
   const levels = [];
   for (const row of rows) levels[row.depth - 1] = row.n;
@@ -612,11 +628,6 @@ export async function summaryFor(userId, { forAdmin = false } = {}) {
     // a member sees the person who invited them (one step up, no further), but never the main account at the top
     if (base.invitedBy && !forAdmin && base.invitedBy.id !== root) invitedBy = { name: base.invitedBy.name, joinedAt: base.invitedBy.joinedAt };
     const isMain = root === userId;
-    if (isMain) {
-      // everyone who joined without a code is directly under the main account
-      const [{ n }] = await sql(`SELECT COUNT(*)::int AS n FROM users u WHERE ${UNREFERRED} AND u.id <> $1`, [userId]);
-      levels[0] = (levels[0] ?? 0) + n;
-    }
     const network = levels.reduce((sum, n) => sum + (n ?? 0), 0);
     const size = rules.milestoneBasis === "direct" ? levels[0] ?? 0 : network;
     // each direct referral's own network, for the cards

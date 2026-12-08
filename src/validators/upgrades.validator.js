@@ -9,13 +9,24 @@ const optionalText = (max) =>
     .optional()
     .transform((v) => v || undefined);
 
-/** A member asks for a level. The price is worked out on the server; `points` only says how many to use. */
-export const upgradeOrderSchema = z
+/** A member asks to serve at a place (which gives the level) as a designation. Nothing is paid until the team approves. */
+export const upgradeRequestSchema = z
   .object({
     level: z.string().trim().min(1).max(30),
     area: optionalText(160),
+    designation: z.string().trim().min(1, "Choose a designation.").max(40),
     note: optionalText(1000),
-    points: pointsField,
+  })
+  .strict();
+
+/** The member pays the fee the team set; `points` only says how many to use. */
+export const upgradePaySchema = z.object({ points: pointsField }).strict();
+
+/** The team approves a request and sets its fee in rupees (0 = no fee: the upgrade is done at once). */
+export const upgradeAcceptSchema = z
+  .object({
+    amount: z.number().int().min(0).max(5_000_000),
+    note: optionalText(1000),
   })
   .strict();
 

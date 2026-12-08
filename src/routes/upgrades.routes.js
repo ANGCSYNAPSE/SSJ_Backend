@@ -6,8 +6,17 @@ import { ApiError } from "../utils/ApiError.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { UserModel } from "../models/user.model.js";
-import { upgradeDeclineSchema, upgradeDecisionSchema, upgradeLevelsSchema, upgradeOrderSchema, upgradeRecordSchema, upgradeVerifySchema } from "../validators/upgrades.validator.js";
-import { adminList, approve, cancel, decline, myUpgrades, order, readLevels, recordOffline, saveLevels, verify } from "../services/upgrades.service.js";
+import {
+  upgradeAcceptSchema,
+  upgradeDeclineSchema,
+  upgradeDecisionSchema,
+  upgradeLevelsSchema,
+  upgradePaySchema,
+  upgradeRecordSchema,
+  upgradeRequestSchema,
+  upgradeVerifySchema,
+} from "../validators/upgrades.validator.js";
+import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevels, recordOffline, request, saveLevels, verify } from "../services/upgrades.service.js";
 
 /**
  * @openapi
@@ -20,11 +29,17 @@ import { adminList, approve, cancel, decline, myUpgrades, order, readLevels, rec
  *     tags: [Upgrades]
  *     summary: My level, the levels I can move up to (with what each costs me) and my requests
  *     security: [{ bearerAuth: [] }]
- * /api/v1/me/upgrades/order:
+ * /api/v1/me/upgrades/request:
  *   post:
  *     tags: [Upgrades]
- *     summary: Ask for a level and start paying for it
- *     description: "{ level, area?, note?, points? }. The price is the level's price less what the current level cost; points (optional) pay part of it, worked out on the server. Returns { request, checkout } (checkout is null while online payment is paused: the team collects the fee)."
+ *     summary: Ask to serve at a place as a designation
+ *     description: "{ level, area?, designation, note? }. Nothing is paid yet: the team approves it and sets the fee."
+ *     security: [{ bearerAuth: [] }]
+ * /api/v1/me/upgrades/{id}/pay:
+ *   post:
+ *     tags: [Upgrades]
+ *     summary: Pay the fee the team set for an approved request
+ *     description: "{ points? }. Points (optional) pay part of it, worked out on the server. Returns { request, checkout } (checkout is null while online payment is paused: the team collects the fee)."
  *     security: [{ bearerAuth: [] }]
  * /api/v1/me/upgrades/verify:
  *   post:
@@ -39,6 +54,8 @@ import { adminList, approve, cancel, decline, myUpgrades, order, readLevels, rec
  *   put:
  *     tags: [Upgrades]
  *     summary: Change the member levels, their order and prices (admin)
+ * /api/v1/admin/upgrades/{id}/accept:
+ *   post: { tags: [Upgrades], summary: "Approve a new request and set its fee: { amount, note? }. 0 = no fee, done at once (admin)" }
  * /api/v1/admin/upgrades/{id}/approve:
  *   post: { tags: [Upgrades], summary: "Approve: the member's level changes (admin)" }
  * /api/v1/admin/upgrades/{id}/decline:
@@ -65,17 +82,24 @@ meUpgradesRouter.get(
 );
 
 meUpgradesRouter.post(
-  "/order",
-  validate(upgradeOrderSchema),
+  "/request",
+  validate(upgradeRequestSchema),
   asyncHandler(async (req, res) => {
     const user = await UserModel.findById(req.user.id);
     if (!user) throw ApiError.notFound("Account not found.");
-    const result = await order(user, req.validated);
-    sendSuccess(res, {
-      status: 201,
-      message: result.checkout ? "Order created." : "Your request is saved. The team will contact you about the fee.",
-      data: result,
-    });
+    sendSuccess(res, { status: 201, message: "Your request is sent. The team will look at it and set the fee.", data: await request(user, req.validated) });
+  }),
+);
+
+meUpgradesRouter.post(
+  "/:id/pay",
+  validate(upgradePaySchema),
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.id).success) throw ApiError.notFound();
+    const user = await UserModel.findById(req.user.id);
+    if (!user) throw ApiError.notFound("Account not found.");
+    const result = await pay(user, req.params.id, req.validated);
+    sendSuccess(res, { message: result.checkout ? "Order created." : "The team will contact you to collect the fee.", data: result });
   }),
 );
 
@@ -86,7 +110,7 @@ meUpgradesRouter.post(
     const result = await verify(req.user.id, req.validated);
     sendSuccess(res, {
       status: result.confirming ? 202 : 200,
-      message: result.confirming ? "Your payment is being confirmed. It will show on your profile shortly." : "Payment received. The team will review your upgrade.",
+      message: result.confirming ? "Your payment is being confirmed. It will show on your profile shortly." : "Payment received.",
       data: result,
     });
   }),
@@ -100,7 +124,7 @@ meUpgradesRouter.post(
   }),
 );
 
-const STATUSES = ["pending_payment", "pending_approval", "approved", "rejected", "cancelled"];
+const STATUSES = ["requested", "pending_payment", "pending_approval", "approved", "rejected", "cancelled"];
 const idOf = (req) => {
   if (!z.string().uuid().safeParse(req.params.id).success) throw ApiError.notFound("Request not found.");
   return req.params.id;
@@ -132,6 +156,18 @@ adminUpgradesRouter.put(
 );
 
 adminUpgradesRouter.post(
+  "/:id/accept",
+  validate(upgradeAcceptSchema),
+  asyncHandler(async (req, res) => {
+    const row = await accept(idOf(req), req.user.id, req.validated);
+    sendSuccess(res, {
+      message: row.status === "approved" ? `Approved with no fee. They are now a ${row.levelName}.` : `Approved. They were asked to pay ₹${row.amount.toLocaleString("en-IN")}.`,
+      data: row,
+    });
+  }),
+);
+
+adminUpgradesRouter.post(
   "/:id/approve",
   validate(upgradeDecisionSchema),
   asyncHandler(async (req, res) => {
@@ -157,6 +193,7 @@ adminUpgradesRouter.post(
   "/:id/record-payment",
   validate(upgradeRecordSchema),
   asyncHandler(async (req, res) => {
-    sendSuccess(res, { message: "Payment recorded. The request now waits for approval.", data: await recordOffline(idOf(req), req.user.id, req.validated.reference) });
+    const row = await recordOffline(idOf(req), req.user.id, req.validated.reference);
+    sendSuccess(res, { message: row.status === "approved" ? `Payment recorded. They are now a ${row.levelName}.` : "Payment recorded. The request now waits for approval.", data: row });
   }),
 );
