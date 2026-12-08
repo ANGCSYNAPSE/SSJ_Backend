@@ -351,7 +351,7 @@ export async function publishedReviews(eventId) {
   try {
     const rows = await sql(
       `SELECT rv.id, rv.rating, rv.body, rv.images, rv.created_at, u.full_name, u.avatar_url
-         FROM event_reviews rv JOIN users u ON u.id = rv.user_id
+         FROM event_reviews rv JOIN users u ON u.id = rv.user_id AND u.role <> 'admin'
         WHERE rv.event_id = $1 AND rv.status = 'published' ORDER BY rv.created_at DESC`,
       [eventId],
     );

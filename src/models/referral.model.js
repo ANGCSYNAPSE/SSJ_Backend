@@ -64,7 +64,8 @@ export const ReferralModel = {
   async findOwner(code) {
     const ownerId = await ownerIdOf(code);
     if (!ownerId) return null;
-    const [row] = await sql(`SELECT id, full_name, email, mobile FROM users WHERE id = $1 AND ${ACTIVE}`, [ownerId]);
+    // an admin account's code never works: admins are not part of the website
+    const [row] = await sql(`SELECT id, full_name, email, mobile FROM users WHERE id = $1 AND ${ACTIVE} AND role <> 'admin'`, [ownerId]);
     // A volunteer-only account has no Refer & Earn, so its code does not work until the account opens fully.
     if (!row || (await isVolunteerOnly(row.id))) return null;
     return { id: row.id, fullName: row.full_name, email: row.email, mobile: row.mobile };

@@ -212,7 +212,7 @@ publicCardRouter.get(
   asyncHandler(async (req, res) => {
     const code = String(req.params.code).toUpperCase();
     if (!/^[A-Z0-9]{6,12}$/.test(code)) throw ApiError.notFound("This card was not found.");
-    const [row] = await sql(`${SELECT} WHERE card_code = $1 AND card_enabled = TRUE AND deleted_at IS NULL AND is_blocked = FALSE`, [code]);
+    const [row] = await sql(`${SELECT} WHERE card_code = $1 AND card_enabled = TRUE AND deleted_at IS NULL AND is_blocked = FALSE AND role <> 'admin'`, [code]);
     // A card that is off looks exactly like a card that does not exist.
     if (!row) throw ApiError.notFound("This card was not found.");
     sendSuccess(res, { data: await publicCard(row) });

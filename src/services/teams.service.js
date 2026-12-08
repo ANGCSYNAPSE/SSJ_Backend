@@ -513,7 +513,7 @@ export async function membersUnder(bodyId, { scope = "all", q = "", limit = 60, 
        JOIN sub ON sub.id = a.body_id
        JOIN org_bodies b ON b.id = a.body_id
        JOIN designations d ON d.id = a.designation_id
-       JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE
+       JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
       WHERE a.status = 'approved' AND a.is_public AND (a.valid_until IS NULL OR a.valid_until > NOW())
         AND ($2 = 'all' OR ($2 = 'direct' AND a.body_id = $1) OR ($2 NOT IN ('all', 'direct') AND b.type = $2))
         AND ($3 = '' OR (u.full_name || ' ' || d.name || ' ' || b.name || ' ' || a.tags::text) ILIKE '%' || $3 || '%')
@@ -563,7 +563,7 @@ export async function myTeam(userId) {
       const parentId = path.at(-2)?.id ?? null;
       const people = await sql(
         `SELECT a.body_id, ${PERSON}, d.name AS designation, d.rank FROM team_appointments a
-           JOIN designations d ON d.id = a.designation_id JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL
+           JOIN designations d ON d.id = a.designation_id JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL AND u.role <> 'admin'
           WHERE a.status = 'approved' AND a.is_public AND a.user_id <> $1 AND a.body_id = ANY($2::uuid[])
           ORDER BY d.rank, u.full_name LIMIT 100`,
         [userId, [a.bodyId, parentId].filter(Boolean)],

@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { env } from "../config/env.js";
+import { seedAccounts } from "./seed.js";
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "migrations");
 
@@ -67,6 +68,9 @@ async function migrate() {
         ? "Schema already up to date."
         : `Applied ${count} migration(s).`,
     );
+
+    // A fresh database gets its administrator and the main account; existing ones are left as they are.
+    await seedAccounts(client);
   } finally {
     await client.end();
   }
