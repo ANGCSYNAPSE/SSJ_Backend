@@ -1,7 +1,7 @@
 import { sql } from "../config/database.js";
 import { listBodies, pathOf } from "./teams.service.js";
 import { isVolunteerOnly } from "./access.service.js";
-import { mainAccountIdNow, ranksOf } from "./referrals.service.js";
+import { ranksOf } from "./referrals.service.js";
 
 /**
  * Where people live, placed in the National Team's tree (country → state → district → town, as far as the tree goes), from
@@ -92,20 +92,18 @@ async function loadIndex() {
 
 /**
  * Everyone's places, worked out together: the counts, and for each place the people in it and below it. Accounts that are
- * deleted, blocked, the team's own (admins) and the main account at the top of the tree are left out.
+ * deleted, blocked and the team's own (admins) are left out. The main account is listed like anyone else (as a devotee):
+ * only its place at the top of the referral tree is kept from members, not the person.
  */
 async function placed() {
   if (cached && cached.until > Date.now()) return cached.value;
-  // the main account at the top of the tree is never listed: members do not see it
-  const main = await mainAccountIdNow();
   const [index, people] = await Promise.all([
     loadIndex(),
     // people with a photo first, so the faces shown on each place are real faces where there are any
     sql(
       `SELECT id, full_name, avatar_url, location, to_jsonb(u) ->> 'address' AS address FROM users u
-        WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin' AND u.id IS DISTINCT FROM $1::uuid
+        WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
         ORDER BY (u.avatar_url IS NULL), u.is_member DESC, u.created_at`,
-      [main],
     ),
   ]);
   const counts = {};
