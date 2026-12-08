@@ -38,12 +38,18 @@ async function membershipOf(userId) {
 
 /** What a card says the person is: only what the team has approved, or what they have paid for. */
 async function kindsOf(userId, isMember) {
-  const [registrations, volunteer, paid] = await Promise.all([
+  const [registrations, volunteer, paid, posts] = await Promise.all([
     sql(`SELECT DISTINCT type::text AS type FROM all_registrations WHERE user_id = $1 AND status = 'approved'`, [userId]),
     sql(`SELECT 1 FROM volunteers WHERE user_id = $1 AND status = 'approved'`, [userId]),
     sql(`SELECT 1 FROM registration_payments WHERE user_id = $1 AND status = 'paid' LIMIT 1`, [userId]),
+    // their approved posts in the teams ("President, Shimla"), the most senior first
+    sql(
+      `SELECT d.name AS designation, b.name AS body FROM team_appointments a JOIN designations d ON d.id = a.designation_id JOIN org_bodies b ON b.id = a.body_id
+        WHERE a.user_id = $1 AND a.status = 'approved' AND a.is_public ORDER BY d.rank, a.decided_at DESC LIMIT 2`,
+      [userId],
+    ).catch(() => []),
   ]);
-  const kinds = [];
+  const kinds = posts.map((p) => (p.designation === "Member" ? `Member, ${p.body}` : `${p.designation}, ${p.body}`));
   if (isMember || paid.length > 0) kinds.push("Member");
   if (volunteer.length > 0) kinds.push("Volunteer");
   for (const r of registrations) kinds.push(CATEGORY_LABELS[r.type] ?? r.type);

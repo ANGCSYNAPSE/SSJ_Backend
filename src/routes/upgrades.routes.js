@@ -16,7 +16,7 @@ import {
   upgradeRequestSchema,
   upgradeVerifySchema,
 } from "../validators/upgrades.validator.js";
-import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevels, recordOffline, request, saveLevels, verify } from "../services/upgrades.service.js";
+import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevels, recordOffline, request, saveLevels, skipPayment, verify } from "../services/upgrades.service.js";
 
 /**
  * @openapi
@@ -40,6 +40,11 @@ import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevel
  *     tags: [Upgrades]
  *     summary: Pay the fee the team set for an approved request
  *     description: "{ points? }. Points (optional) pay part of it, worked out on the server. Returns { request, checkout } (checkout is null while online payment is paused: the team collects the fee)."
+ *     security: [{ bearerAuth: [] }]
+ * /api/v1/me/upgrades/{id}/skip-payment:
+ *   post:
+ *     tags: [Upgrades]
+ *     summary: While online payment is paused, complete an approved request without paying now (the team collects the fee later)
  *     security: [{ bearerAuth: [] }]
  * /api/v1/me/upgrades/verify:
  *   post:
@@ -100,6 +105,15 @@ meUpgradesRouter.post(
     if (!user) throw ApiError.notFound("Account not found.");
     const result = await pay(user, req.params.id, req.validated);
     sendSuccess(res, { message: result.checkout ? "Order created." : "The team will contact you to collect the fee.", data: result });
+  }),
+);
+
+meUpgradesRouter.post(
+  "/:id/skip-payment",
+  asyncHandler(async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.id).success) throw ApiError.notFound();
+    const row = await skipPayment(req.user.id, req.params.id);
+    sendSuccess(res, { message: `Done. You are now ${row.designation && row.designation !== "Member" ? `${row.designation}, ` : "a "}${row.levelName}. The team will collect the fee later.`, data: row });
   }),
 );
 

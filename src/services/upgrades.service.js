@@ -4,6 +4,8 @@ import { rowToEntity } from "../db/sqlRepository.js";
 import { NotificationModel } from "../models/notification.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { confirmPayment, createRazorpayOrder, refundRazorpayPayment, verifyPaymentSignature } from "./razorpay.service.js";
+import { syncTeamCertificates } from "./certificates.service.js";
+import { rebuildAllocations } from "./teamPayments.service.js";
 import { confirm as confirmPoints, planPayment, refund as refundPoints, release as releasePoints, reserve as reservePoints } from "./wallet.service.js";
 
 /**
@@ -250,6 +252,25 @@ export async function pay(user, id, { points }) {
   };
 }
 
+/**
+ * While online payment is paused, a member whose request was approved may go ahead without paying: the upgrade is done now
+ * and the fee stays on the request for the team to collect later (it is not counted as collected).
+ */
+export async function skipPayment(userId, id) {
+  if (!env.paymentsPaused) throw ApiError.badRequest("Online payment is open: please pay the fee to complete it.");
+  const [row] = await sql(
+    `UPDATE member_upgrades
+        SET status = 'approved', pay_method = 'offline', offline_reference = 'Payment skipped for now (online payment paused)',
+            points_redeemed = 0, points_discount = 0, payable = amount, decided_at = NOW(), decided_by = accepted_by
+      WHERE id = $1 AND user_id = $2 AND status = 'pending_payment' AND accepted_at IS NOT NULL AND razorpay_order_id IS NULL RETURNING *`,
+    [id, userId],
+  );
+  if (!row) throw ApiError.badRequest("This request is not waiting for a payment.");
+  await audit(userId, "upgrade.skip_payment", row.id, { amount: Number(row.amount) });
+  await complete(row);
+  return publicRow(row);
+}
+
 /** The person's level moves up to the one they were approved for (never down: a smaller level keeps the bigger one). */
 async function applyLevel(row) {
   const levels = await readLevels();
@@ -263,9 +284,67 @@ async function applyLevel(row) {
 
 const postOf = (row) => `${row.designation && row.designation !== "Member" ? `${row.designation}, ` : ""}${row.level_name}${row.area ? ` (${row.area})` : ""}`;
 
-/** The upgrade is done (approved and paid, or approved with no fee): their level changes and they are told. */
+/** The kind of body each step of a place is, by its depth (state › district › city or tehsil › ...) and the level asked for. */
+function bodyTypes(depth, levelKey) {
+  const rural = levelKey === "village";
+  return ["State", "District", rural ? "Tehsil" : "City", rural ? "Village" : "Sector", levelKey === "society" ? "Society" : "Locality"].slice(0, depth);
+}
+
+/**
+ * The member takes their post in the National team: the bodies for their place are found (or added, from India down) and
+ * they are appointed there with their designation, approved and shown in the team directory, on their profile and card.
+ * The fee was settled through the upgrade, so the post is marked complimentary in the team's own fee ledger (it is never
+ * charged twice). Never stops the upgrade itself.
+ */
+async function placeInTeam(row) {
+  try {
+    const [root] = await sql(`SELECT id FROM org_bodies WHERE team = 'national' AND parent_id IS NULL`);
+    if (!root) return;
+    const names = row.area && row.area !== "India" ? row.area.split("›").map((n) => n.trim()).filter(Boolean).slice(0, 5) : [];
+    const types = bodyTypes(names.length, row.level_key);
+    let parent = root.id;
+    for (const [i, name] of names.entries()) {
+      const find = () => sql(`SELECT id FROM org_bodies WHERE parent_id = $1 AND team = 'national' AND lower(name) = lower($2)`, [parent, name]);
+      let [body] = await find();
+      if (!body) {
+        await sql(`INSERT INTO org_bodies (team, parent_id, name, type) VALUES ('national', $1, $2, $3) ON CONFLICT DO NOTHING`, [parent, name.slice(0, 160), types[i]]);
+        [body] = await find();
+      }
+      if (!body) return;
+      parent = body.id;
+    }
+    const title = row.designation || "Member";
+    const findDesignation = () => sql(`SELECT id FROM designations WHERE lower(name) = lower($1)`, [title]);
+    let [designation] = await findDesignation();
+    if (!designation) {
+      await sql(`INSERT INTO designations (name, teams, rank, requires_approval) VALUES ($1, '["national"]', $2, TRUE) ON CONFLICT DO NOTHING`, [title, 10 + DESIGNATIONS.indexOf(title)]);
+      [designation] = await findDesignation();
+    }
+    if (!designation) return;
+    await sql(
+      `INSERT INTO team_appointments (user_id, body_id, designation_id, team, status, is_public, source, complimentary, complimentary_reason, note, admin_note, decided_by, decided_at, history)
+       VALUES ($1, $2, $3, 'national', 'approved', TRUE, 'admin', TRUE, 'Settled through the member upgrade', $4, $5, $6, NOW(), $7::jsonb)
+       ON CONFLICT DO NOTHING`,
+      [
+        row.user_id,
+        parent,
+        designation.id,
+        row.note ?? null,
+        `Member upgrade: ${row.level_name}`,
+        row.accepted_by ?? row.decided_by ?? null,
+        JSON.stringify([{ at: new Date().toISOString(), by: "admin", action: "approved", via: "member_upgrade", upgradeId: row.id }]),
+      ],
+    );
+    await Promise.all([rebuildAllocations(row.user_id).catch((e) => console.error("[allocations]", e.message)), syncTeamCertificates(row.user_id)]);
+  } catch (error) {
+    console.error("[upgrade → team]", error.message);
+  }
+}
+
+/** The upgrade is done (approved and paid, or approved with no fee): their level changes, they take their post, and are told. */
 async function complete(row) {
   await applyLevel(row);
+  await placeInTeam(row);
   await NotificationModel.notify(row.user_id, {
     kind: "success",
     category: "system",
@@ -392,12 +471,13 @@ export async function adminList({ status = null, limit = 100 } = {}) {
             COUNT(*) FILTER (WHERE status = 'pending_payment')::int AS pending_payment,
             COUNT(*) FILTER (WHERE status = 'approved')::int AS approved,
             COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected,
-            COALESCE(SUM(payable) FILTER (WHERE status = 'approved'), 0)::float AS collected,
+            COALESCE(SUM(payable) FILTER (WHERE status = 'approved' AND paid_at IS NOT NULL), 0)::float AS collected,
+            COALESCE(SUM(amount) FILTER (WHERE status = 'approved' AND paid_at IS NULL), 0)::float AS to_collect,
             COALESCE(SUM(points_redeemed) FILTER (WHERE status = 'approved'), 0)::int AS points
        FROM member_upgrades`,
   );
   return {
-    counts: { requested: counts.requested, pendingApproval: counts.pending_approval, pendingPayment: counts.pending_payment, approved: counts.approved, rejected: counts.rejected, collected: counts.collected, points: counts.points },
+    counts: { requested: counts.requested, pendingApproval: counts.pending_approval, pendingPayment: counts.pending_payment, approved: counts.approved, rejected: counts.rejected, collected: counts.collected, toCollect: counts.to_collect, points: counts.points },
     items: rows.map((r) => ({
       ...publicRow(r),
       suggested: Math.max(0, Number(r.price) - Number(r.credit)),
@@ -492,7 +572,7 @@ export async function recordOffline(id, adminId, reference) {
             decided_by = CASE WHEN accepted_at IS NOT NULL THEN $3::uuid ELSE decided_by END,
             pay_method = 'offline', paid_at = NOW(), offline_reference = $2,
             points_redeemed = 0, points_discount = 0, payable = amount
-      WHERE id = $1 AND status = 'pending_payment' AND razorpay_order_id IS NULL RETURNING *`,
+      WHERE id = $1 AND ((status = 'pending_payment' AND razorpay_order_id IS NULL) OR (status = 'approved' AND paid_at IS NULL AND accepted_at IS NOT NULL)) RETURNING *`,
     [id, reference, adminId],
   );
   if (!row) throw ApiError.badRequest("Only a request waiting for its fee, that the member has not started paying online, can be marked paid here.");
