@@ -695,7 +695,11 @@ export async function branch(parentId, rootId = null) {
      SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.role, k.created_at AS joined_at, k.via_code,
             (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id AND d.depth = 1)::int AS direct,
             (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id)::int AS network,
-            (SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED})::int AS points
+            (SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED})::int AS points,
+            -- a few of the people they invited, for the faces on their card (real photos first)
+            (SELECT COALESCE(json_agg(f), '[]'::json) FROM (
+               SELECT x.id, x.full_name AS name, x.avatar_url AS "photoUrl" FROM referrals r2 JOIN users x ON x.id = r2.referred_user_id AND x.deleted_at IS NULL
+                WHERE r2.referrer_id = u.id ORDER BY (x.avatar_url IS NULL), r2.created_at LIMIT 5) f) AS faces
        FROM kids k JOIN users u ON u.id = k.id
       ORDER BY k.via_code DESC, network DESC, k.created_at
       LIMIT 500`,
@@ -714,6 +718,7 @@ export async function branch(parentId, rootId = null) {
     points: r.points,
     viaCode: r.via_code,
     role: r.role,
+    faces: Array.isArray(r.faces) ? r.faces : [],
   }));
 }
 
