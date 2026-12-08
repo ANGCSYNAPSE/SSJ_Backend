@@ -7,7 +7,9 @@ import { ApiError } from "../utils/ApiError.js";
  *   msg91    sends the code through MSG91's OTP API using your DLT-approved template (production)
  *   console  prints the code in the server log (local development only)
  *   test     collects messages in `smsOutbox` (automated tests only)
- *   (blank)  no SMS: phone verification says it is not switched on yet
+ *   self     our own: no text is sent; the code is handed back to the app, which fills it in (for now, until a provider is on)
+ *   (blank)  the same as self
+ *   off      no codes at all: phone verification says it is not switched on yet
  *
  * MSG91 needs MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID (the template text must contain ##OTP##).
  * Indian rules (TRAI / DLT) require a registered sender, entity and template before any text is delivered.
@@ -18,13 +20,16 @@ export const smsOutbox = [];
 
 const MSG91_BASE = () => process.env.MSG91_API_BASE ?? "https://control.msg91.com/api/v5";
 
-export const smsProvider = () => (process.env.SMS_PROVIDER ?? "").trim().toLowerCase();
+export const smsProvider = () => (process.env.SMS_PROVIDER ?? "").trim().toLowerCase() || "self";
+
+/** Our own codes: nothing is texted, the app is given the code and fills it in. Proves nothing about the number. */
+export const codeOnScreen = () => smsProvider() === "self";
 
 /** True when a code can be texted right now. */
 export const smsAvailable = () => {
   const provider = smsProvider();
   if (provider === "msg91") return Boolean(process.env.MSG91_AUTH_KEY && process.env.MSG91_OTP_TEMPLATE_ID);
-  return provider === "console" || provider === "test";
+  return provider === "console" || provider === "test" || provider === "self";
 };
 
 /** Kept for the signup screen, which asks whether text codes are on. Signup itself verifies the email; phone is verified from the profile. */
@@ -41,6 +46,7 @@ export async function sendOtpSms({ to, code, minutes }) {
   const provider = smsProvider();
   if (!smsAvailable()) throw ApiError.serviceUnavailable("Phone verification is not switched on yet. Please try again later.");
 
+  if (provider === "self") return;
   if (provider === "test") {
     smsOutbox.push({ to, code, minutes, text: signupOtpText(code, minutes) });
     return;

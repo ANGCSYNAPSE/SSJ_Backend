@@ -20,8 +20,10 @@ const one = async (text, params) => (await sql(text, params))[0] ?? null;
 
 export async function overviewFor(userId) {
   const user = await one(
-    `SELECT id, full_name, email, mobile, location, avatar_url, created_at, member_no, card_code, is_verified, email_verified_at, mobile_verified_at
-       FROM users WHERE id = $1`,
+    `SELECT id, full_name, email, mobile, location, avatar_url, created_at, member_no, card_code, is_verified, email_verified_at, mobile_verified_at,
+            COALESCE((to_jsonb(u) ->> 'whatsapp_same')::boolean, TRUE) AS whatsapp_same, to_jsonb(u) ->> 'whatsapp' AS whatsapp,
+            to_jsonb(u) ->> 'whatsapp_verified_number' AS whatsapp_verified_number
+       FROM users u WHERE id = $1`,
     [userId],
   ).catch(async (error) => {
     if (!missingSchema(error)) throw error;
@@ -95,7 +97,13 @@ export async function overviewFor(userId) {
     location: user.location,
     avatarUrl: user.avatar_url,
     joinedAt: user.created_at,
-    verification: { account: Boolean(user.is_verified), email: Boolean(user.email_verified_at), mobile: Boolean(user.mobile_verified_at) },
+    verification: {
+      account: Boolean(user.is_verified),
+      email: Boolean(user.email_verified_at),
+      mobile: Boolean(user.mobile_verified_at),
+      // WhatsApp on the mobile number goes with the mobile; a number of its own is verified on its own
+      whatsapp: user.whatsapp_same === false ? Boolean(user.whatsapp && user.whatsapp_verified_number === user.whatsapp) : Boolean(user.mobile_verified_at),
+    },
     membership: membership?.valid_from ? { validFrom: membership.valid_from, validUntil: membership.valid_until, active: new Date(membership.valid_until) > new Date() } : null,
     category: plan ? { name: plan.name, slug: plan.slug } : null,
     team: team.map(rowToEntity),

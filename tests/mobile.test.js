@@ -144,10 +144,25 @@ describe("phone verification", () => {
     assert.equal((await verify(token, code)).status, 400);
   });
 
-  it("when SMS is switched off it says so and stores nothing", async () => {
+  it("with our own codes (no SMS service) the code comes back for the app to fill in", async () => {
     const user = await createUser(TAG);
     const token = await tokenOf(user);
     process.env.SMS_PROVIDER = "";
+    try {
+      const res = await send(token);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.match(res.body.data.code, /^\d{6}$/);
+      assert.equal((await verify(token, res.body.data.code)).status, 200);
+      assert.equal((await me(token)).mobileVerified, true);
+    } finally {
+      process.env.SMS_PROVIDER = "test";
+    }
+  });
+
+  it("when codes are switched off it says so and stores nothing", async () => {
+    const user = await createUser(TAG);
+    const token = await tokenOf(user);
+    process.env.SMS_PROVIDER = "off";
     try {
       const res = await send(token);
       assert.equal(res.status, 503);
