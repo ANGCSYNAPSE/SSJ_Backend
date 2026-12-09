@@ -97,31 +97,46 @@ async function loadIndex() {
  */
 async function placed() {
   if (cached && cached.until > Date.now()) return cached.value;
-  const [index, people] = await Promise.all([
+  const [index, people, posts] = await Promise.all([
     loadIndex(),
     // people with a photo first, so the faces shown on each place are real faces where there are any
     sql(
       `SELECT id, full_name, avatar_url, location, to_jsonb(u) ->> 'address' AS address FROM users u
         WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
-          -- someone who holds a post in the teams is shown with their team ("Team members"), not among the people who live here
-          AND NOT EXISTS (SELECT 1 FROM team_appointments a WHERE a.user_id = u.id AND a.status = 'approved' AND (a.valid_until IS NULL OR a.valid_until > NOW()))
         ORDER BY (u.avatar_url IS NULL), u.is_member DESC, u.created_at`,
     ),
+    // the places where people hold a post now (a President of Shimla counts in Shimla even if their address says elsewhere)
+    sql(
+      `SELECT a.user_id, a.body_id FROM team_appointments a
+         JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
+        WHERE a.status = 'approved' AND (a.valid_until IS NULL OR a.valid_until > NOW())`,
+    ),
   ]);
+  const postsOf = new Map();
+  for (const r of posts) postsOf.set(r.user_id, [...(postsOf.get(r.user_id) ?? []), r.body_id]);
   const counts = {};
   const faces = {};
   const peopleIn = new Map();
+  let total = 0;
   for (const person of people) {
     const place = index && placeOf(person, index);
-    if (!place) continue;
+    const held = postsOf.get(person.id) ?? [];
+    // everyone counts as a member of their place and every place above it, post holders included, each place once per person
+    const within = new Set();
+    if (index) for (const id of [...(place ? [place.id] : []), ...held]) for (const b of pathOf(index.bodies, id)) within.add(b.id);
+    // and everyone is a member of the National Team (the country), even when their address names no place in it yet
+    if (index) within.add(index.root.id);
+    for (const id of within) counts[id] = (counts[id] ?? 0) + 1;
+    total += 1;
+    // but someone who holds a post is listed with their team ("Team members"), not among the people who live here
+    if (!place || held.length > 0) continue;
     for (const b of pathOf(index.bodies, place.id)) {
-      counts[b.id] = (counts[b.id] ?? 0) + 1;
       // a few faces for each place's card: name and photo only
       if ((faces[b.id] ??= []).length < FACES) faces[b.id].push({ id: person.id, name: person.full_name, photoUrl: person.avatar_url ?? null });
       peopleIn.set(b.id, [...(peopleIn.get(b.id) ?? []), { id: person.id, placeId: place.id }]);
     }
   }
-  const value = { counts, faces, total: people.length, peopleIn, index };
+  const value = { counts, faces, total, peopleIn, index };
   cached = { value, until: Date.now() + TTL };
   return value;
 }
