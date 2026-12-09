@@ -107,13 +107,18 @@ async function placed() {
     ),
     // the places where people hold a post now (a President of Shimla counts in Shimla even if their address says elsewhere)
     sql(
-      `SELECT a.user_id, a.body_id FROM team_appointments a
+      `SELECT a.user_id, a.body_id, d.name AS designation FROM team_appointments a
          JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
+         LEFT JOIN designations d ON d.id = a.designation_id
         WHERE a.status = 'approved' AND (a.valid_until IS NULL OR a.valid_until > NOW())`,
     ),
   ]);
   const postsOf = new Map();
-  for (const r of posts) postsOf.set(r.user_id, [...(postsOf.get(r.user_id) ?? []), r.body_id]);
+  const titlesOf = new Map();
+  for (const r of posts) {
+    postsOf.set(r.user_id, [...(postsOf.get(r.user_id) ?? []), r.body_id]);
+    titlesOf.set(r.user_id, [...(titlesOf.get(r.user_id) ?? []), r]);
+  }
   const counts = {};
   const faces = {};
   const peopleIn = new Map();
@@ -128,12 +133,22 @@ async function placed() {
     if (index) within.add(index.root.id);
     for (const id of within) counts[id] = (counts[id] ?? 0) + 1;
     total += 1;
-    // but someone who holds a post is listed with their team ("Team members"), not among the people who live here
-    if (!place || held.length > 0) continue;
+    if (!place) continue;
+    // someone who holds a post in their own place (or above or below it) is listed with that team ("Team members"), not among
+    // the people who live here; someone whose posts are all somewhere else (moved to serve in another place) stays listed at
+    // home, marked with where they serve now
+    const home = pathOf(index.bodies, place.id).map((b) => b.id);
+    const atHome = held.some((id) => home.includes(id) || pathOf(index.bodies, id).some((b) => b.id === place.id));
+    if (atHome) continue;
+    const movedTo = held.length
+      ? (titlesOf.get(person.id) ?? [])
+          .map((r) => [r.designation, pathOf(index.bodies, r.body_id).slice(1).map((b) => b.name).join(" / ")].filter(Boolean).join(" · "))
+          .join("; ") || null
+      : null;
     for (const b of pathOf(index.bodies, place.id)) {
-      // a few faces for each place's card: name and photo only
-      if ((faces[b.id] ??= []).length < FACES) faces[b.id].push({ id: person.id, name: person.full_name, photoUrl: person.avatar_url ?? null });
-      peopleIn.set(b.id, [...(peopleIn.get(b.id) ?? []), { id: person.id, placeId: place.id }]);
+      // a few faces for each place's card: name and photo only (and where they serve, if that is elsewhere)
+      if ((faces[b.id] ??= []).length < FACES) faces[b.id].push({ id: person.id, name: person.full_name, photoUrl: person.avatar_url ?? null, movedTo });
+      peopleIn.set(b.id, [...(peopleIn.get(b.id) ?? []), { id: person.id, placeId: place.id, movedTo }]);
     }
   }
   const value = { counts, faces, total, peopleIn, index };
@@ -157,6 +172,7 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPho
   const here = byPlace.get(bodyId) ?? [];
   if (!here.length) return [];
   const placeOfId = new Map(here.map((p) => [p.id, p.placeId]));
+  const movedOf = new Map(here.map((p) => [p.id, p.movedTo ?? null]));
   const rows = await sql(
     `SELECT u.id, u.full_name, u.avatar_url, u.location, u.mobile, u.is_member, u.is_verified, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
             to_jsonb(u) -> 'social_links' AS social_links, to_jsonb(u) ->> 'referral_code' AS referral_code,
@@ -199,6 +215,8 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPho
       cardCode: u.card_code ?? null,
       // their referral rank, for the medal on their card
       rank: volunteerOnly.has(u.id) ? null : (ranks.get(u.id) ?? null),
+      // they live here but serve in another place now: "Executive Member · Goa / North Goa / Bardez"
+      movedTo: movedOf.get(u.id) ?? null,
     };
   });
 }
