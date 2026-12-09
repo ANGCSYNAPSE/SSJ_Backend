@@ -3,7 +3,7 @@ import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { resetDb } from "./support/fakeDatabase.mjs";
 
-const { checkCode, changeCode, breakdownOf, offerOf, trailingNumber, masterShareOf, readRules } = await import("../../src/services/referrals.service.js");
+const { checkCode, changeCode, breakdownOf, offerOf, trailingNumber, readRules } = await import("../../src/services/referrals.service.js");
 
 const ME = "00000000-0000-4000-8000-000000000001";
 const OTHER = "00000000-0000-4000-8000-000000000002";
@@ -99,9 +99,8 @@ describe("offer codes (paused until phase two)", () => {
   });
 
   it("no code carries an offer while offers are paused", () => {
-    const rules = { codeOffers: [100, 300], masterPercent: 10 };
+    const rules = { codeOffers: [100, 300] };
     assert.equal(offerOf("ROHIT300", rules), null);
-    assert.equal(masterShareOf({ masterPercent: 10 }, 200), 20, "10% of 200");
   });
 
   it("starts with 100 and 300, and keeps what the admin saved (cleaned, at most 3)", async () => {

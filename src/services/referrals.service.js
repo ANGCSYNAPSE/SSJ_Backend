@@ -25,49 +25,31 @@ const DEPTH = 10000;
 /**
  * welcomePoints: every new account, with or without a code (someone who comes straight to the website gets only this).
  * referralBonusPoints: added on top for joining with someone's code (so a referred person gets 25 + 25 = 50).
- * levelPoints[0]: what the direct referrer (the code's owner) earns, 100. The levels above are a percentage of it:
- * uplinePercents[0] for level 2 (the referrer's own referrer), [1] for level 3, ..., and deeperPercent for every level after
- * the list, so the reward climbs the chain all the way to the top. levelPoints and deeperPoints are worked out from these.
+ * levelPoints[0]: what the direct referrer (the code's owner) earns, 100. levelPoints[1] is what the person just above the owner
+ * earns from the same join, [2] the next one up, and so on; deeperPoints is what every person further up earns, all the way to
+ * the top, so nobody in the chain is left out. All whole points; each level earns the same or less than the one below it.
+ * Only the people in the new member's own line of referrers above them are paid, never other branches.
  * rootUserId: the main (master) account, Shyam Jagat Foundation's own. It sits at the top of the whole tree: everyone who joined without
- * a code is placed directly under it, so every person is somewhere below it. null = the first full admin.
- * masterPercent: the main account's platform reward for every registration anywhere in the tree, as a percentage of the
- * direct referral reward (10% of 100 = 10 points). It is paid whatever the depth, and also when the main account's own code
- * was used (then it earns this instead of the ordinary referral reward).
+ * a code is placed directly under it, so every person is somewhere below it. null = the first full admin. It earns through the
+ * chain like everyone else: the direct referrer's points for someone who used its code or joined without one, and the
+ * upline points for people further down.
  * codeOffers: the "offer" numbers a member may put at the end of their code (at most 3, e.g. [100, 300]). Whoever joins with
- * ROHIT300 gets 300 points as their referral bonus instead of referralBonusPoints, and the main account gets masterPercent of
- * those 300 (instead of masterPercent of the direct reward). A code may end in a number only if it is one of these.
+ * ROHIT300 gets 300 points as their referral bonus instead of referralBonusPoints. A code may end in a number only if it is
+ * one of these.
  */
 export const DEFAULT_RULES = {
   welcomePoints: 25,
   referralBonusPoints: 25,
   levelPoints: [REFERRAL_POINTS],
-  uplinePercents: [],
-  deeperPercent: 0,
   deeperPoints: 0,
   milestoneBasis: "network",
   rootUserId: null,
-  masterPercent: 10,
   codeOffers: [100, 300],
 };
 
-/** A percentage of the direct reward, as whole points. */
+/** A percentage of the direct reward, as whole points (rules saved as percentages are turned into points once). */
 const share = (direct, percent) => Math.round((direct * percent) / 100);
 const percentOk = (n) => Number.isFinite(n) && n >= 0 && n <= 100;
-
-/**
- * The upline percentages from what is stored. Rules saved before percentages kept points per level ([100, 10, 5], 1 deeper):
- * those are turned into the same percentages of the direct reward, so nothing changes until the admin saves again.
- */
-export function uplinePercentsOf(value, direct) {
-  if (Array.isArray(value.uplinePercents)) {
-    const list = value.uplinePercents.map(Number).filter(percentOk).slice(0, 49);
-    const deeper = Number(value.deeperPercent);
-    return { uplinePercents: list, deeperPercent: percentOk(deeper) ? deeper : 0 };
-  }
-  const old = Array.isArray(value.levelPoints) ? value.levelPoints.slice(1).map((n) => Math.max(0, Number(n) || 0)) : [];
-  const asPercent = (n) => (direct > 0 ? Math.min(100, Math.round((n * 10000) / direct) / 100) : 0);
-  return { uplinePercents: old.map(asPercent), deeperPercent: asPercent(Math.max(0, Number(value.deeperPoints) || 0)) };
-}
 
 /** The admin's offer numbers, cleaned: whole, positive, different, smallest first, at most 3. */
 const cleanOffers = (list) =>
@@ -89,13 +71,7 @@ export const offerOf = (code, rules) => {
   return n !== null && (rules.codeOffers ?? []).includes(n) ? n : null;
 };
 
-/** The main account's share of an offer: masterPercent of the offer's points, rounded. */
-export const masterShareOf = (rules, offer) => Math.round((offer * rules.masterPercent) / 100);
-
-/** The main account's points for one registration: masterPercent of the direct referral reward, rounded. */
-export const masterPointsOf = (rules) => Math.round(((rules.levelPoints[0] ?? 0) * rules.masterPercent) / 100);
-
-/** Points a referral pays at `level` (1 = the code's owner). */
+/** Points a referral pays at `level` (1 = the code's owner, 2 = the person just above them ...). */
 export const pointsAt = (rules, level) => (level <= rules.levelPoints.length ? rules.levelPoints[level - 1] ?? 0 : rules.deeperPoints);
 
 export async function readRules() {
@@ -106,23 +82,27 @@ export async function readRules() {
 /** The rules from a stored value (anything missing takes its default), with the points per level worked out. Pure. */
 export function rulesFrom(value) {
   const int = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
-  const percent = Number(value.masterPercent);
-  const direct = Array.isArray(value.levelPoints) && value.levelPoints.length ? Math.max(0, Number(value.levelPoints[0]) || 0) : DEFAULT_RULES.levelPoints[0];
-  const upline = uplinePercentsOf(value, direct);
+  const whole = (n) => Math.max(0, Math.floor(Number(n) || 0));
+  let levelPoints = Array.isArray(value.levelPoints) && value.levelPoints.length ? value.levelPoints.slice(0, 50).map(whole) : [...DEFAULT_RULES.levelPoints];
+  let deeperPoints = whole(value.deeperPoints);
+  // rules an earlier version saved as percentages of the direct reward become points here, once; saving again stores points
+  if (Array.isArray(value.uplinePercents)) {
+    const direct = levelPoints[0];
+    const deeper = Number(value.deeperPercent);
+    levelPoints = [direct, ...value.uplinePercents.map(Number).filter(percentOk).slice(0, 49).map((p) => share(direct, p))];
+    deeperPoints = percentOk(deeper) ? share(direct, deeper) : 0;
+  }
   const rules = {
     welcomePoints: int(value.welcomePoints, DEFAULT_RULES.welcomePoints),
     referralBonusPoints: int(value.referralBonusPoints, DEFAULT_RULES.referralBonusPoints),
-    ...upline,
-    // worked out from the percentages: what each level above the referrer earns, in points
-    levelPoints: [direct, ...upline.uplinePercents.map((p) => share(direct, p))],
-    deeperPoints: share(direct, upline.deeperPercent),
+    levelPoints,
+    deeperPoints,
     milestoneBasis: value.milestoneBasis === "direct" ? "direct" : "network",
     rootUserId: typeof value.rootUserId === "string" && value.rootUserId ? value.rootUserId : null,
-    masterPercent: percentOk(percent) ? percent : DEFAULT_RULES.masterPercent,
     codeOffers: cleanOffers(value.codeOffers) ?? DEFAULT_RULES.codeOffers,
   };
-  // worked out, for the pages that show them: what a referred person gets in all, and what the main account gets each time
-  return { ...rules, joinerPoints: rules.welcomePoints + rules.referralBonusPoints, rootPoints: masterPointsOf(rules) };
+  // worked out, for the pages that show them: what a referred person gets in all
+  return { ...rules, joinerPoints: rules.welcomePoints + rules.referralBonusPoints };
 }
 
 /**
@@ -143,30 +123,6 @@ export async function mainAccountId(rules) {
 }
 
 /**
- * The main account's platform reward (masterPercent of the direct referral reward) for each new person, at any depth, with or
- * without a code (newUserIds null = everyone, for "credit earlier registrations"). One row per person ("network:<id>"), so
- * it never pays twice.
- */
-export async function creditMainAccount(newUserIds, rules, offer = null) {
-  // joined with an offer code: masterPercent of the offer's points instead of masterPercent of the direct reward
-  const points = offer ? masterShareOf(rules, offer) : masterPointsOf(rules);
-  if (!(points > 0)) return [];
-  const root = await mainAccountId(rules);
-  if (!root) return [];
-  return sql(
-    `INSERT INTO referral_ledger (user_id, kind, points, related_user_id, source_user_id, reason, credit_key)
-     SELECT $1::uuid, 'network', $2::int, n.id, (SELECT r.referrer_id FROM referrals r WHERE r.referred_user_id = n.id),
-            CASE WHEN $4::int IS NULL THEN 'Referral reward: a new member joined'
-                 ELSE 'Referral reward: a new member joined with a ' || $4::int || '-point offer code' END, 'network:' || n.id
-       FROM users n
-      WHERE n.deleted_at IS NULL AND n.id <> $1::uuid AND ($3::uuid[] IS NULL OR n.id = ANY($3::uuid[]))
-     ON CONFLICT (credit_key) DO NOTHING
-     RETURNING user_id, points, related_user_id`,
-    [root, points, newUserIds, offer],
-  );
-}
-
-/**
  * The welcome bonus for new accounts (newUserIds null = everyone still missing it). One row per person ("welcome:<id>").
  * The main account itself is not welcomed: it is the platform.
  */
@@ -181,20 +137,21 @@ export async function creditWelcome(newUserIds, rules) {
       WHERE n.deleted_at IS NULL AND n.is_blocked = FALSE AND n.id IS DISTINCT FROM $2::uuid
         AND ($3::uuid[] IS NULL OR n.id = ANY($3::uuid[]))
      ON CONFLICT (credit_key) DO NOTHING
-     RETURNING user_id, points`,
+     RETURNING user_id, points::float8 AS points`,
     [rules.welcomePoints, root, newUserIds],
   );
 }
 
 /**
- * A new account now exists (with or without a code): its welcome bonus, and the main account's platform reward. Called after
+ * A new account now exists (with or without a code): its welcome bonus, and the main account's points when no code was used. Called after
  * every way an account is made (after the code, if any, was used); a failure never stops the account.
  */
 export async function welcomeToNetwork(userId) {
   try {
     const rules = await readRules();
     const [welcomed] = await creditWelcome([userId], rules);
-    await creditMainAccount([userId], rules);
+    // joined without a code: the main account, directly above them, earns the direct referrer's points
+    await creditChain([userId], rules);
     // a new person anywhere is one more in the main account's network: its rank may move up
     const main = await mainAccountId(rules);
     if (main) await awardMilestones([main], rules).catch((error) => {
@@ -218,11 +175,10 @@ export async function welcomeToNetwork(userId) {
 export async function saveRules(rules, adminId) {
   // an older admin panel does not send the offers: keep the ones already set
   if (!Array.isArray(rules.codeOffers)) rules = { ...rules, codeOffers: (await readRules()).codeOffers };
-  // an older admin panel sends points per level instead of percentages: turn them into percentages of the direct reward
-  const direct = rules.levelPoints[0];
-  const upline = uplinePercentsOf(rules, direct);
-  const { deeperPoints: _deeper, ...rest } = rules;
-  rules = { ...rest, ...upline, levelPoints: [direct] };
+  // an older admin panel sends percentages: turn them into points first, so what is stored is always whole points per level
+  const { uplinePercents, deeperPercent, ...rest } = rules;
+  const points = rulesFrom({ ...rest, uplinePercents, deeperPercent });
+  rules = { ...rest, levelPoints: points.levelPoints, deeperPoints: points.deeperPoints };
   await sql(
     `INSERT INTO app_settings (key, value, updated_by, updated_at) VALUES ($1, $2::jsonb, $3, NOW())
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
@@ -264,7 +220,7 @@ const PARTS = {
   refund: "l.kind = 'refund'",
 };
 const BREAKDOWN_COLUMNS = Object.entries(PARTS)
-  .map(([key, when]) => `COALESCE(SUM(l.points) FILTER (WHERE ${when}), 0)::int AS ${key}_points, COUNT(*) FILTER (WHERE ${when})::int AS ${key}_count`)
+  .map(([key, when]) => `ROUND(COALESCE(SUM(l.points) FILTER (WHERE ${when}), 0), 3)::float8 AS ${key}_points, COUNT(*) FILTER (WHERE ${when})::int AS ${key}_count`)
   .join(", ");
 
 /** { total, parts: { direct: { points, count }, ... } } from a row with BREAKDOWN_COLUMNS (missing row = all zero). */
@@ -286,11 +242,13 @@ function addBreakdowns(list) {
 /* ───────── Crediting ───────── */
 
 /**
- * Pays everyone above each new person, as far up as the rules pay (level 1 = whoever owns the code). `newUserIds` null = every
- * referral ever made, which only fills in what is missing (the admin's "credit earlier referrals"). Returns the rows added.
+ * Pays everyone above each new person in their own line of referrers (level 1 = whoever owns the code, level 2 the person above
+ * them ...), as far up as the chain goes: the points of that level, and deeperPoints for every level past the list, so everyone up
+ * to the top is paid. The main account is the top of every chain (and the owner for someone who joined without a code). Other
+ * branches are never paid. `newUserIds` null = everyone ever, which only fills in what is missing (the admin's "credit earlier
+ * referrals"). Returns the rows added.
  */
 export async function creditChain(newUserIds, rules) {
-  // the main account earns its platform reward instead (creditMainAccount), never an ordinary referral reward
   const root = await mainAccountId(rules);
   return sql(
     `WITH RECURSIVE up(new_id, user_id, level) AS (
@@ -298,21 +256,35 @@ export async function creditChain(newUserIds, rules) {
        UNION ALL
        SELECT up.new_id, r.referrer_id, up.level + 1 FROM up JOIN referrals r ON r.referred_user_id = up.user_id WHERE up.level < ${DEPTH}
      ),
+     chain AS (
+       SELECT new_id, user_id, level FROM up
+       UNION ALL
+       -- the top of a chain that does not reach the main account (its first person joined without a code): the main account is next
+       SELECT up.new_id, $4::uuid, up.level + 1 FROM up
+        WHERE $4::uuid IS NOT NULL AND up.user_id <> $4::uuid
+          AND NOT EXISTS (SELECT 1 FROM referrals r WHERE r.referred_user_id = up.user_id)
+       UNION ALL
+       -- joined without a code: directly under the main account
+       SELECT u.id, $4::uuid, 1 FROM users u
+        WHERE $4::uuid IS NOT NULL AND u.id <> $4::uuid AND ($1::uuid[] IS NULL OR u.id = ANY($1::uuid[])) AND ${UNREFERRED}
+     ),
      pay AS (
-       SELECT up.new_id, up.user_id, up.level,
-              CASE WHEN up.level <= jsonb_array_length($2::jsonb) THEN ($2::jsonb ->> (up.level - 1))::int ELSE $3::int END AS points
-         FROM up
-         JOIN users u ON u.id = up.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.id IS DISTINCT FROM $4::uuid
-         JOIN users n ON n.id = up.new_id AND n.deleted_at IS NULL
+       SELECT c.new_id, c.user_id, c.level,
+              CASE WHEN c.level <= jsonb_array_length($2::jsonb) THEN ($2::jsonb ->> (c.level - 1))::int ELSE $3::int END AS points
+         FROM chain c
+         JOIN users u ON u.id = c.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE
+         JOIN users n ON n.id = c.new_id AND n.deleted_at IS NULL
      )
      INSERT INTO referral_ledger (user_id, kind, level, points, related_user_id, source_user_id, reason, credit_key)
      SELECT p.user_id, 'referral', p.level, p.points, p.new_id, src.referrer_id,
-            CASE WHEN p.level = 1 THEN 'Joined with your referral code' ELSE 'Joined your network (level ' || p.level || ')' END,
+            CASE WHEN src.referrer_id IS NULL THEN 'Joined without a referral code (directly under you)'
+                 WHEN p.level = 1 THEN 'Joined with your referral code'
+                 ELSE 'Joined your network (level ' || p.level || ')' END,
             'referral:' || p.new_id || ':' || p.level
-       FROM pay p JOIN referrals src ON src.referred_user_id = p.new_id
+       FROM pay p LEFT JOIN referrals src ON src.referred_user_id = p.new_id
       WHERE p.points > 0
      ON CONFLICT (credit_key) DO NOTHING
-     RETURNING user_id, level, points, related_user_id`,
+     RETURNING user_id, level, points::float8 AS points, related_user_id`,
     [newUserIds, JSON.stringify(rules.levelPoints), rules.deeperPoints, root],
   );
 }
@@ -361,6 +333,33 @@ export async function awardMilestones(userIds, rules) {
       [JSON.stringify(paying.map(({ user_id, milestone_id, points, name }) => ({ user_id, milestone_id, points, name })))],
     );
   }
+  // ranks reached before the admin gave them points: pay those now (once per person and rank, like any rank's points)
+  const late = await sql(
+    `WITH late AS (
+       INSERT INTO referral_ledger (user_id, kind, points, milestone_id, reason, credit_key)
+       SELECT a.user_id, 'milestone', m.points, m.id, 'Rank reward: ' || m.name, 'milestone:' || a.user_id || ':' || m.id
+         FROM referral_achievements a
+         JOIN referral_milestones m ON m.id = a.milestone_id AND m.is_active AND m.points > 0
+         JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE
+        WHERE ($1::uuid[] IS NULL OR a.user_id = ANY($1::uuid[]))
+       ON CONFLICT (credit_key) DO NOTHING
+       RETURNING user_id, points, milestone_id
+     )
+     SELECT late.user_id, SUM(late.points)::int AS points, string_agg(m.name, ', ' ORDER BY m.level) AS names
+       FROM late JOIN referral_milestones m ON m.id = late.milestone_id
+      GROUP BY late.user_id`,
+    [userIds],
+  );
+  for (const l of late) {
+    await NotificationModel.notify(l.user_id, {
+      kind: "success",
+      category: "system",
+      title: `You earned ${l.points} points for your rank`,
+      message: `A reward for the rank you reached (${l.names}). Your points are in your wallet. Jai Shri Shyam!`,
+      link: "/profile#points",
+      dedupeKey: `rank-reward:${l.user_id}:${l.names}`,
+    }).catch(() => {});
+  }
   // one note per person: their highest new step (climbing three at once is one piece of news)
   const best = new Map();
   for (const w of won) if (!best.has(w.user_id) || best.get(w.user_id).level < w.level) best.set(w.user_id, w);
@@ -385,8 +384,8 @@ export async function redeem(code, userId) {
   const rules = await readRules();
   const ownerId = await ownerIdOf(code);
   if (!ownerId) return false;
-  // the main account's own code: it earns its platform reward, not the referral reward
-  const level1 = ownerId === (await mainAccountId(rules)) ? 0 : pointsAt(rules, 1);
+  // whoever owns the code earns the direct referrer's points, the main account included
+  const level1 = pointsAt(rules, 1);
   // ROHIT300 while 300 is one of the admin's offers: the new person's referral bonus is 300 instead of the usual
   const offer = offerOf(normaliseCode(code) ?? code, rules);
   const bonus = offer ?? rules.referralBonusPoints;
@@ -413,8 +412,6 @@ export async function redeem(code, userId) {
       );
     }
     paid = await creditChain([userId], rules);
-    // after the chain: the main account earns only if it is not already in it
-    await creditMainAccount([userId], rules, offer);
   } catch (error) {
     // before migration 059 the row in `referrals` is the whole record, as it always was
     if (!isMissingSchema(error)) throw error;
@@ -712,7 +709,7 @@ export async function branch(parentId, rootId = null) {
      SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.role, k.created_at AS joined_at, k.via_code,
             (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id AND d.depth = 1)::int AS direct,
             (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id)::int AS network,
-            (SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED})::int AS points,
+            ROUND((SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED}), 3)::float8 AS points,
             -- a few of the people they invited, for the faces on their card (real photos first)
             (SELECT COALESCE(json_agg(f), '[]'::json) FROM (
                SELECT x.id, x.full_name AS name, x.avatar_url AS "photoUrl" FROM referrals r2 JOIN users x ON x.id = r2.referred_user_id AND x.deleted_at IS NULL AND x.role <> 'admin'
@@ -762,7 +759,7 @@ export async function ledgerOf(userId, { before = null, limit = 50, forAdmin = f
       id: l.id,
       kind: l.kind,
       level: l.level ?? null,
-      points: l.points,
+      points: Number(l.points),
       reason: l.reason,
       status: l.status,
       counts,
@@ -808,7 +805,7 @@ export async function overview() {
          SELECT d.owner, COUNT(*) FILTER (WHERE d.depth = 1)::int AS direct, COUNT(*)::int AS network
            FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL GROUP BY d.owner
        ),
-       bal AS (SELECT l.user_id, SUM(l.points)::int AS points, ${BREAKDOWN_COLUMNS} FROM referral_ledger l WHERE ${COUNTED} GROUP BY l.user_id),
+       bal AS (SELECT l.user_id, ROUND(SUM(l.points), 3)::float8 AS points, ${BREAKDOWN_COLUMNS} FROM referral_ledger l WHERE ${COUNTED} GROUP BY l.user_id),
        won AS (SELECT a.user_id, MAX(m.level) AS level FROM referral_achievements a JOIN referral_milestones m ON m.id = a.milestone_id GROUP BY a.user_id)
        SELECT u.id, u.full_name, u.email, u.mobile, u.avatar_url, u.referral_code, to_jsonb(bal) AS bal,
               COALESCE(bal.points, 0) AS points, COALESCE(size.direct, 0) AS direct, COALESCE(size.network, 0) AS network, won.level AS milestone,
@@ -823,7 +820,7 @@ export async function overview() {
         ORDER BY points DESC, network DESC, u.created_at DESC`,
     );
     const recent = await sql(
-      `SELECT l.id, l.kind, l.level, l.points, l.reason, l.status, l.created_at, u.id AS user_id, u.full_name AS user_name,
+      `SELECT l.id, l.kind, l.level, l.points::float8 AS points, l.reason, l.status, l.created_at, u.id AS user_id, u.full_name AS user_name,
               r.full_name AS related_name, a.full_name AS admin_name
          FROM referral_ledger l JOIN users u ON u.id = l.user_id LEFT JOIN users r ON r.id = l.related_user_id LEFT JOIN users a ON a.id = l.admin_id
         ORDER BY l.created_at DESC LIMIT 100`,
@@ -900,7 +897,7 @@ export async function roots() {
               ((SELECT COUNT(*) FROM referrals r JOIN users x ON x.id = r.referred_user_id AND x.deleted_at IS NULL WHERE r.referrer_id = u.id)
                 + (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL AND v.role <> 'admin' AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = v.id)))::int AS direct,
               (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL AND v.role <> 'admin')::int AS network,
-              (SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED})::int AS points
+              ROUND((SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED}), 3)::float8 AS points
          FROM users u WHERE u.id = $1`,
       [main],
     );
@@ -1032,7 +1029,7 @@ export async function recalculate(adminId) {
   const rules = await readRules();
   const credited = await creditChain(null, rules);
   const welcomed = await creditWelcome(null, rules);
-  const main = await creditMainAccount(null, rules);
+  const main = [];
   const awarded = await awardMilestones(null, rules);
   for (const row of credited) {
     await NotificationModel.notify(row.user_id, {

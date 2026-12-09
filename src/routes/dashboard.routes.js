@@ -137,7 +137,7 @@ dashboardRouter.get(
       one(`SELECT COUNT(*) FILTER (WHERE status IN ('offered', 'awaiting_payment', 'awaiting_approval'))::int AS open,
                   COUNT(*) FILTER (WHERE status = 'awaiting_payment')::int AS awaiting_payment
              FROM designation_change_requests`),
-      one(`SELECT COALESCE(SUM(l.points), 0)::int AS total FROM referral_ledger l
+      one(`SELECT ROUND(COALESCE(SUM(l.points), 0), 3)::float8 AS total FROM referral_ledger l
             WHERE l.status = 'credited' AND (l.kind <> 'referral' OR NOT EXISTS (SELECT 1 FROM users n WHERE n.id = l.related_user_id AND n.deleted_at IS NOT NULL))`),
       one(`SELECT COUNT(*) FILTER (WHERE status IN ('joined', 'reported'))::int AS waiting, COUNT(*) FILTER (WHERE status = 'verified')::int AS verified FROM seva_participations`),
       one(`SELECT COUNT(*) FILTER (WHERE status = 'issued')::int AS issued, COUNT(*) FILTER (WHERE status = 'pending')::int AS pending FROM certificates`),

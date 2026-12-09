@@ -57,7 +57,7 @@ export async function overviewFor(userId) {
     safe(
       () =>
         one(
-          `SELECT COALESCE(SUM(l.points), 0)::int AS total FROM referral_ledger l
+          `SELECT ROUND(COALESCE(SUM(l.points), 0), 3)::float8 AS total FROM referral_ledger l
             WHERE l.user_id = $1 AND l.status = 'credited'
               AND (l.kind <> 'referral' OR NOT EXISTS (SELECT 1 FROM users n WHERE n.id = l.related_user_id AND n.deleted_at IS NOT NULL))`,
           [userId],

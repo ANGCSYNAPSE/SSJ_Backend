@@ -145,11 +145,11 @@ export async function walletOf(userId) {
   await releaseExpired(userId);
   const config = await readConfig();
   const [row] = await sql(
-    `SELECT COALESCE(SUM(l.points) FILTER (WHERE ${COUNTED}), 0)::int AS balance,
-            COALESCE(SUM(l.points) FILTER (WHERE ${COUNTED} AND l.points > 0 AND l.kind <> 'refund'), 0)::int AS earned,
-            COALESCE(-SUM(l.points) FILTER (WHERE l.status = 'credited' AND l.kind = 'redemption'), 0)::int AS spent,
-            COALESCE(SUM(l.points) FILTER (WHERE l.status = 'credited' AND l.kind = 'refund'), 0)::int AS refunded,
-            COALESCE(-SUM(l.points) FILTER (WHERE l.status = 'reserved' AND (l.expires_at IS NULL OR l.expires_at > NOW())), 0)::int AS reserved,
+    `SELECT ROUND(COALESCE(SUM(l.points) FILTER (WHERE ${COUNTED}), 0), 3)::float8 AS balance,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE ${COUNTED} AND l.points > 0 AND l.kind <> 'refund'), 0), 3)::float8 AS earned,
+            ROUND(COALESCE(-SUM(l.points) FILTER (WHERE l.status = 'credited' AND l.kind = 'redemption'), 0), 3)::float8 AS spent,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE l.status = 'credited' AND l.kind = 'refund'), 0), 3)::float8 AS refunded,
+            ROUND(COALESCE(-SUM(l.points) FILTER (WHERE l.status = 'reserved' AND (l.expires_at IS NULL OR l.expires_at > NOW())), 0), 3)::float8 AS reserved,
             COALESCE(-SUM(l.discount_rupees) FILTER (WHERE l.status = 'credited' AND l.kind = 'refund'), 0)
               + COALESCE(SUM(l.discount_rupees) FILTER (WHERE l.status = 'credited' AND l.kind = 'redemption'), 0) AS saved
        FROM referral_ledger l WHERE l.user_id = $1`,
@@ -221,7 +221,7 @@ export async function confirm(service, orderId) {
   const rows = await sql(
     `UPDATE referral_ledger SET status = 'credited', settled_at = NOW(), expires_at = NULL
       WHERE kind = 'redemption' AND order_service = $1 AND order_id = $2 AND status IN ('reserved', 'released')
-      RETURNING user_id, points, discount_rupees`,
+      RETURNING user_id, points::float8 AS points, discount_rupees`,
     [service, orderId],
   ).catch((error) => {
     if (!isMissingSchema(error) && error?.code !== "42703") throw error;
@@ -277,7 +277,7 @@ export async function refund(service, orderId, share, { reason, adminId = null }
        INSERT INTO referral_ledger (user_id, kind, points, reason, credit_key, order_service, order_id, discount_rupees, admin_id)
        SELECT g.user_id, 'refund', g.points, $4, 'refund:' || $1 || ':' || $2 || ':' || (g.n + 1), $1, $2, ROUND(g.points::numeric / $6, 2), $5
          FROM give g WHERE g.points > 0
-       RETURNING user_id, points`,
+       RETURNING user_id, points::float8 AS points`,
       [service, orderId, part, reason || `Points given back: ${SERVICES[service] ?? "payment"} refunded`, adminId, config.pointsPerRupee],
     ),
   ]);
@@ -333,17 +333,18 @@ export async function rewardStats(period = "day") {
   const main = await mainAccountId(rules);
   const [totals] = await sql(
     `SELECT (SELECT COUNT(*)::int FROM users WHERE deleted_at IS NULL) AS users,
-            COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'network' AND ${COUNTED}), 0)::int AS master,
-            COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'referral' AND ${COUNTED}), 0)::int AS referral,
-            COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'welcome' AND ${COUNTED}), 0)::int AS welcome,
-            COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'bonus' AND ${COUNTED}), 0)::int AS bonus,
-            COALESCE(SUM(l.points) FILTER (WHERE l.kind IN ('milestone', 'seva', 'promotion') AND ${COUNTED}), 0)::int AS other,
-            COALESCE(-SUM(l.points) FILTER (WHERE l.kind = 'redemption' AND l.status = 'credited'), 0)::int AS spent,
-            COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'refund' AND l.status = 'credited'), 0)::int AS refunded,
+            -- the main account's referral points: its old flat platform rewards, and what it earns through the chain now
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE (l.kind = 'network' OR (l.kind = 'referral' AND l.user_id = $1::uuid)) AND ${COUNTED}), 0), 3)::float8 AS master,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'referral' AND l.user_id IS DISTINCT FROM $1::uuid AND ${COUNTED}), 0), 3)::float8 AS referral,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'welcome' AND ${COUNTED}), 0), 3)::float8 AS welcome,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'bonus' AND ${COUNTED}), 0), 3)::float8 AS bonus,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE l.kind IN ('milestone', 'seva', 'promotion') AND ${COUNTED}), 0), 3)::float8 AS other,
+            ROUND(COALESCE(-SUM(l.points) FILTER (WHERE l.kind = 'redemption' AND l.status = 'credited'), 0), 3)::float8 AS spent,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'refund' AND l.status = 'credited'), 0), 3)::float8 AS refunded,
             COALESCE(SUM(l.discount_rupees) FILTER (WHERE l.kind = 'redemption' AND l.status = 'credited'), 0)
               - COALESCE(SUM(l.discount_rupees) FILTER (WHERE l.kind = 'refund' AND l.status = 'credited'), 0) AS discount,
-            COALESCE(-SUM(l.points) FILTER (WHERE l.status = 'reserved' AND (l.expires_at IS NULL OR l.expires_at > NOW())), 0)::int AS reserved,
-            COALESCE(SUM(l.points) FILTER (WHERE ${COUNTED} AND l.user_id IS DISTINCT FROM $1::uuid), 0)::int AS outstanding
+            ROUND(COALESCE(-SUM(l.points) FILTER (WHERE l.status = 'reserved' AND (l.expires_at IS NULL OR l.expires_at > NOW())), 0), 3)::float8 AS reserved,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE ${COUNTED} AND l.user_id IS DISTINCT FROM $1::uuid), 0), 3)::float8 AS outstanding
        FROM referral_ledger l`,
     [main],
   );
@@ -352,13 +353,14 @@ export async function rewardStats(period = "day") {
        SELECT generate_series(date_trunc('${p.step}', NOW()) - INTERVAL '${p.count - 1} ${p.step}', date_trunc('${p.step}', NOW()), INTERVAL '1 ${p.step}') AS at
      )
      SELECT to_char(b.at, '${p.label}') AS label,
-            COALESCE(SUM(l.points) FILTER (WHERE l.points > 0 AND l.kind NOT IN ('refund') AND ${COUNTED}), 0)::int AS earned,
-            COALESCE(SUM(l.points) FILTER (WHERE l.kind = 'network' AND ${COUNTED}), 0)::int AS master,
-            COALESCE(-SUM(l.points) FILTER (WHERE l.kind = 'redemption' AND l.status = 'credited'), 0)::int AS spent,
-            COUNT(DISTINCT l.related_user_id) FILTER (WHERE l.kind = 'network')::int AS registrations
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE l.points > 0 AND l.kind NOT IN ('refund') AND ${COUNTED}), 0), 3)::float8 AS earned,
+            ROUND(COALESCE(SUM(l.points) FILTER (WHERE (l.kind = 'network' OR (l.kind = 'referral' AND l.user_id = $1::uuid)) AND ${COUNTED}), 0), 3)::float8 AS master,
+            ROUND(COALESCE(-SUM(l.points) FILTER (WHERE l.kind = 'redemption' AND l.status = 'credited'), 0), 3)::float8 AS spent,
+            COUNT(DISTINCT l.related_user_id) FILTER (WHERE l.kind = 'network' OR (l.kind = 'referral' AND l.user_id = $1::uuid))::int AS registrations
        FROM buckets b
        LEFT JOIN referral_ledger l ON date_trunc('${p.step}', l.created_at) = b.at
       GROUP BY b.at ORDER BY b.at`,
+    [main],
   );
   const masterHistory = main ? (await historyOf(main, { limit: 20, forAdmin: true })) : [];
   const config = await readConfig();
@@ -381,6 +383,6 @@ export async function rewardStats(period = "day") {
     mainAccount: main ? { id: main, name: (await sql(`SELECT full_name FROM users WHERE id = $1`, [main]))[0]?.full_name ?? null } : null,
     masterHistory,
     config,
-    rules: { welcomePoints: rules.welcomePoints, referralBonusPoints: rules.referralBonusPoints, directPoints: rules.levelPoints[0] ?? 0, masterPercent: rules.masterPercent, masterPoints: rules.rootPoints },
+    rules: { welcomePoints: rules.welcomePoints, referralBonusPoints: rules.referralBonusPoints, directPoints: rules.levelPoints[0] ?? 0 },
   };
 }

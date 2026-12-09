@@ -3,33 +3,41 @@ import { z } from "zod";
 const points = z.number().int().min(0).max(100_000);
 
 /**
- * The admin's referral rules. levelPoints[0] is level 1 (whoever owns the code); the levels above earn uplinePercents of it. masterPercent: the main account's share of every registration, as a percentage of the level-1 reward.
+ * The admin's referral rules, all whole points. levelPoints[0] is what whoever owns the code earns; levelPoints[1], [2] ... what
+ * the people above them earn from the same join, nearest first; deeperPoints what everyone further up, to the top, earns. Each
+ * level earns the same or less than the one below it, so the nearest person always gets the most.
  */
 export const referralRulesSchema = z
   .object({
     welcomePoints: points,
     referralBonusPoints: points,
-    levelPoints: z.array(points).min(1, "Give at least the points for level 1.").max(50),
-    // the levels above the referrer, as a percentage of the direct reward: [level 2, level 3, ...], then every level after
-    uplinePercents: z.array(z.number().min(0).max(100)).max(49).optional(),
-    deeperPercent: z.number().min(0).max(100).optional(),
-    // older admin panels send points per level instead (turned into percentages on save)
+    levelPoints: z.array(points).min(1, "Give the points for the owner of the code.").max(50),
     deeperPoints: points.optional(),
     milestoneBasis: z.enum(["network", "direct"]),
     rootUserId: z.string().uuid().nullable().optional(),
-    masterPercent: z.number().min(0).max(100),
     // offer numbers members may end their code with (ROHIT300 gives 300 points to whoever joins); older panels leave it out
     codeOffers: z
       .array(z.number().int().min(1, "An offer is at least 1 point.").max(100_000))
       .max(3, "At most 3 offers.")
       .refine((l) => new Set(l).size === l.length, "Each offer must be a different number.")
       .optional(),
-    // older admin panels still send these; they are worked out from the others now
+    // older admin panels still send these; they are worked out from the others (or turned into points) now
     joinerPoints: points.optional(),
     rootPoints: points.optional(),
+    masterPercent: z.number().min(0).max(100).optional(),
+    uplinePercents: z.array(z.number().min(0).max(100)).max(49).optional(),
+    deeperPercent: z.number().min(0).max(100).optional(),
   })
   .strict()
-  .transform(({ joinerPoints: _joiner, rootPoints: _root, ...rules }) => rules);
+  .refine(
+    (r) => {
+      if (r.uplinePercents) return true; // an older panel's percentages: nothing to compare yet
+      const list = [...r.levelPoints, r.deeperPoints ?? 0];
+      return list.every((p, i) => i === 0 || p <= list[i - 1]);
+    },
+    { message: "Each level should earn the same or less than the one below it: the nearest person gets the most.", path: ["levelPoints"] },
+  )
+  .transform(({ joinerPoints: _joiner, rootPoints: _root, masterPercent: _master, ...rules }) => rules);
 
 /** A code a person chooses for themselves. */
 export const changeCodeSchema = z.object({ code: z.string().trim().min(1, "Enter a code.").max(30), slot: z.union([z.literal(1), z.literal(2)]).optional() }).strict();
