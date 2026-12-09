@@ -259,10 +259,17 @@ meRouter.get(
   asyncHandler(async (req, res) => {
     const user = await UserModel.findById(req.user.id);
     if (!user) throw ApiError.notFound("Account not found.");
-    const [fees, sevas] = await Promise.all([
+    const [fees, sevas, upgrades] = await Promise.all([
       sql(`SELECT * FROM registration_payments WHERE user_id = $1 AND status IN ('paid', 'failed') ORDER BY created_at DESC`, [user.id]),
       donationsOfUser(user, ["paid", "failed"]),
+      // member upgrade fees that were paid (online, or recorded by the team), refunds included
+      sql(
+        `SELECT id, level_name, designation, area, payable, refunded_amount, pay_method, offline_reference, razorpay_payment_id, paid_at, status
+           FROM member_upgrades WHERE user_id = $1 AND paid_at IS NOT NULL AND payable > 0 ORDER BY paid_at DESC`,
+        [user.id],
+      ).catch(() => []),
     ]);
+    const METHODS = ["cash", "upi", "bank", "cheque"];
 
     const items = [
       ...fees.map((p) => {
@@ -298,12 +305,32 @@ meRouter.get(
         receiptNo: d.status === "paid" ? sevaReceiptNo(d.id) : null,
         date: d.paidAt ?? d.createdAt,
       })),
+      ...upgrades.map((u) => {
+        const amount = Number(u.payable);
+        const refunded = Number(u.refunded_amount ?? 0);
+        const said = String(u.offline_reference ?? "").trim().toLowerCase();
+        return {
+          id: u.id,
+          type: "upgrade",
+          title: `${u.designation && u.designation !== "Member" ? `${u.designation}, ` : ""}${u.level_name}${u.area ? ` · ${u.area}` : ""}`,
+          sevaType: null,
+          dedicatedTo: null,
+          amount,
+          refunded,
+          status: refunded <= 0 ? "paid" : refunded >= amount ? "refunded" : "part-refunded",
+          method: u.pay_method === "online" ? "online" : (METHODS.find((m) => said.startsWith(m)) ?? "team"),
+          reference: u.pay_method === "online" ? (u.razorpay_payment_id ?? null) : (u.offline_reference ?? null),
+          receiptNo: null,
+          date: u.paid_at,
+        };
+      }),
     ].sort((a, b) => new Date(b.date) - new Date(a.date));
 
     const received = (type) => items.filter((i) => i.type === type && i.status !== "failed").reduce((sum, i) => sum + i.amount - i.refunded, 0);
     const fee = received("fee");
     const seva = received("seva");
-    sendSuccess(res, { data: { items, totals: { all: fee + seva, fee, seva, refunded: items.reduce((sum, i) => sum + i.refunded, 0) } } });
+    const upgrade = received("upgrade");
+    sendSuccess(res, { data: { items, totals: { all: fee + seva + upgrade, fee, seva, upgrade, refunded: items.reduce((sum, i) => sum + i.refunded, 0) } } });
   }),
 );
 

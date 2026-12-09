@@ -103,6 +103,8 @@ async function placed() {
     sql(
       `SELECT id, full_name, avatar_url, location, to_jsonb(u) ->> 'address' AS address FROM users u
         WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
+          -- someone who holds a post in the teams is shown with their team ("Team members"), not among the people who live here
+          AND NOT EXISTS (SELECT 1 FROM team_appointments a WHERE a.user_id = u.id AND a.status = 'approved' AND (a.valid_until IS NULL OR a.valid_until > NOW()))
         ORDER BY (u.avatar_url IS NULL), u.is_member DESC, u.created_at`,
     ),
   ]);

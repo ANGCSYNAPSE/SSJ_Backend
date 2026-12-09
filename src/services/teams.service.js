@@ -580,6 +580,7 @@ export async function myTeam(userId) {
     const path = pathOf(bodies, a.bodyId);
     let colleagues = [];
     let reportsTo = [];
+    let under = [];
     if (a.status === "approved") {
       const parentId = path.at(-2)?.id ?? null;
       const people = await sql(
@@ -592,6 +593,10 @@ export async function myTeam(userId) {
       const card = (p) => ({ userId: p.user_id, name: p.full_name, photoUrl: p.avatar_url ?? null, designation: p.designation });
       colleagues = people.filter((p) => p.body_id === a.bodyId).map(card);
       reportsTo = people.filter((p) => p.body_id === parentId).slice(0, 10).map(card);
+      // the team under them: everyone appointed in the places inside theirs (Shimla's towns, villages ...)
+      under = (await membersUnder(a.bodyId, { scope: "all", limit: 60 }))
+        .filter((m) => m.userId !== userId && m.bodyId !== a.bodyId)
+        .map((m) => ({ userId: m.userId, name: m.name, photoUrl: m.photoUrl, designation: m.designation, place: m.bodyName }));
     }
     items.push({
       id: a.id,
@@ -621,6 +626,7 @@ export async function myTeam(userId) {
       decidedAt: a.decidedAt ?? null,
       colleagues,
       reportsTo,
+      under,
     });
   }
   const [level] = await sql(`SELECT member_level FROM users WHERE id = $1`, [userId]).catch(() => []);
