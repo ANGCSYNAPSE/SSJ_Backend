@@ -131,7 +131,7 @@ export const RegistrationPaymentModel = {
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const rows = await sql(
       `SELECT p.*, u.full_name, u.email, u.mobile, COUNT(*) OVER()::int AS total_rows
-       FROM registration_payments p JOIN users u ON u.id = p.user_id
+       FROM registration_payments p JOIN (SELECT id, full_name, email, mobile FROM users UNION ALL SELECT id, full_name, email, mobile FROM deleted_users) u ON u.id = p.user_id
        ${whereSql} ORDER BY p.created_at DESC LIMIT ${Number(limit)} OFFSET ${Number(offset)}`,
       params,
     );

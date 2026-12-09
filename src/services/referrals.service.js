@@ -200,7 +200,7 @@ async function audit(actorId, action, entityId, detail) {
 }
 
 /** Rows that count towards a balance: a referral stops counting if the person who joined has left. */
-export const COUNTED = `l.status = 'credited' AND (l.kind NOT IN ('referral', 'network') OR NOT EXISTS (SELECT 1 FROM users n WHERE n.id = l.related_user_id AND n.deleted_at IS NOT NULL))`;
+export const COUNTED = `l.status = 'credited' AND (l.kind NOT IN ('referral', 'network') OR NOT EXISTS (SELECT 1 FROM deleted_users n WHERE n.id = l.related_user_id))`;
 
 /**
  * Where points came from, as SUM/COUNT columns over referral_ledger rows `l` (already limited to what counts). Read with

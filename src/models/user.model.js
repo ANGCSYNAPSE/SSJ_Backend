@@ -119,24 +119,61 @@ export const UserModel = {
     return toUser(rows[0]);
   },
 
-  /** Soft delete: the row stays for referential history but the account is gone everywhere. */
-  async softDelete(id) {
-    const rows = await sql`
-      UPDATE users SET deleted_at = NOW()
-      WHERE id = ${id} AND deleted_at IS NULL
-      RETURNING id
-    `;
-    return rows.length > 0;
+  /**
+   * Deletes an account: the person moves to deleted_users (without their password) and leaves users, which takes their
+   * team posts, sign-ins and the like with it. Payments and points records stay. The people they referred move up to
+   * their own referrer. See migration 078 (archive_user).
+   */
+  async softDelete(id, deletedBy = null) {
+    const [row] = await sql`SELECT archive_user(${id}::uuid, ${deletedBy}::uuid) AS done`;
+    return Boolean(row?.done);
   },
 
-  /** Soft-deletes several accounts at once, never the one given as `keepId`; returns the ids removed. */
+  /** Deletes several accounts the same way, never the one given as `keepId`; returns the ids removed. */
   async softDeleteMany(ids, keepId) {
     const rows = await sql`
-      UPDATE users SET deleted_at = NOW()
-      WHERE id = ANY(${ids}::uuid[]) AND id <> ${keepId} AND deleted_at IS NULL
-      RETURNING id
+      SELECT id FROM users WHERE id = ANY(${ids}::uuid[]) AND id <> ${keepId}
     `;
-    return rows.map((row) => row.id);
+    const removed = [];
+    for (const { id } of rows) if (await this.softDelete(id, keepId)) removed.push(id);
+    return removed;
+  },
+
+  /** The deleted accounts, newest first, for the admin's "Deleted users" tab. */
+  async listDeleted({ q = "", limit = 50, offset = 0 } = {}) {
+    const like = `%${q.trim()}%`;
+    const rows = await sql`
+      SELECT d.id, d.full_name, d.email, d.mobile, d.role, d.member_no, d.joined_at, d.deleted_at,
+             d.data ->> 'avatar_url' AS avatar_url, d.data ->> 'location' AS location,
+             COALESCE(b.full_name, bd.full_name) AS deleted_by_name,
+             COALESCE(r.full_name, rd.full_name) AS referred_by_name,
+             COUNT(*) OVER()::int AS total_rows
+        FROM deleted_users d
+        LEFT JOIN users b ON b.id = d.deleted_by
+        LEFT JOIN deleted_users bd ON bd.id = d.deleted_by
+        LEFT JOIN users r ON r.id = d.referred_by
+        LEFT JOIN deleted_users rd ON rd.id = d.referred_by
+       WHERE ${q.trim()} = '' OR d.full_name ILIKE ${like} OR d.email ILIKE ${like} OR d.mobile ILIKE ${like} OR d.member_no ILIKE ${like}
+       ORDER BY d.deleted_at DESC
+       LIMIT ${Number(limit)} OFFSET ${Number(offset)}
+    `;
+    return {
+      total: rows[0]?.total_rows ?? 0,
+      items: rows.map((r) => ({
+        id: r.id,
+        fullName: r.full_name,
+        email: r.email,
+        mobile: r.mobile,
+        role: r.role,
+        memberNo: r.member_no,
+        avatarUrl: r.avatar_url,
+        location: r.location,
+        joinedAt: r.joined_at,
+        deletedAt: r.deleted_at,
+        deletedBy: r.deleted_by_name,
+        referredBy: r.referred_by_name,
+      })),
+    };
   },
 
   async setPassword(id, passwordHash) {

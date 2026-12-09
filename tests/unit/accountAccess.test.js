@@ -44,15 +44,18 @@ beforeEach(() => {
       return [];
     }
     if (q.startsWith("SELECT u.admin_role_id")) return [{ admin_role_id: null }];
-    if (q.startsWith("UPDATE users SET deleted_at = NOW() WHERE id = ANY")) {
+    // bulk delete: which of the chosen accounts exist (never the admin's own)
+    if (q.startsWith("SELECT id FROM users WHERE id = ANY")) {
       const [ids, keep] = params;
-      return ids.filter((id) => id !== keep && people[id] && !people[id].deleted).map((id) => ((people[id].deleted = true), { id }));
+      return ids.filter((id) => id !== keep && people[id] && !people[id].deleted).map((id) => ({ id }));
     }
-    if (q.startsWith("UPDATE users SET deleted_at = NOW() WHERE id =")) {
+    // archive_user moves the person to deleted_users and removes them from users
+    if (q.startsWith("SELECT archive_user(")) {
       const p = people[params[0]];
-      if (!p || p.deleted) return [];
+      if (!p || p.deleted) return [{ done: false }];
       p.deleted = true;
-      return [{ id: params[0] }];
+      p.deletedBy = params[1];
+      return [{ done: true }];
     }
     if (q.startsWith("UPDATE refresh_tokens SET revoked_at")) return revoked.push(params[0]), [];
     if (q.startsWith("SELECT id, full_name")) return [];
@@ -76,6 +79,7 @@ describe("deleting accounts", () => {
     const res = await call(`/admin/users/${A}`, { method: "DELETE", who: token(ADMIN, "admin") });
     assert.equal(res.status, 204);
     assert.deepEqual(revoked, [A], "every saved sign-in of that person is ended");
+    assert.equal(people[A].deletedBy, ADMIN, "the deleted-users table records which admin deleted them");
 
     const after = await call("/notifications/count", { who: memberPass });
     assert.equal(after.status, 401);

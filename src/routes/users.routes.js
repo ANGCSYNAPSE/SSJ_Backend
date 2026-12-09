@@ -120,6 +120,18 @@ adminUsersRouter.post(
   }),
 );
 
+/** The deleted accounts (moved to deleted_users), newest first: ?q= searches name, email, mobile or member number. */
+adminUsersRouter.get(
+  "/deleted",
+  ...requireAdmin,
+  asyncHandler(async (req, res) => {
+    const q = String(req.query.q ?? "").slice(0, 80);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    sendSuccess(res, { data: await UserModel.listDeleted({ q, limit, offset }) });
+  }),
+);
+
 adminUsersRouter.get(
   "/:id",
   ...requireAdmin,
@@ -173,7 +185,7 @@ adminUsersRouter.delete(
     if (req.params.id === req.user.id) {
       throw ApiError.badRequest("You can't delete your own account.");
     }
-    const removed = await UserModel.softDelete(req.params.id);
+    const removed = await UserModel.softDelete(req.params.id, req.user.id);
     if (!removed) throw ApiError.notFound();
     await signOutEverywhere([req.params.id]);
     res.status(204).send();

@@ -13,7 +13,7 @@ const day = (value) =>
  */
 export async function buildDocument({ paymentId, kind = "receipt", ownerId }) {
   const [payment] = await sql(
-    `SELECT p.*, u.full_name, u.email, u.mobile FROM registration_payments p JOIN users u ON u.id = p.user_id WHERE p.id = $1`,
+    `SELECT p.*, u.full_name, u.email, u.mobile FROM registration_payments p JOIN (SELECT id, full_name, email, mobile FROM users UNION ALL SELECT id, full_name, email, mobile FROM deleted_users) u ON u.id = p.user_id WHERE p.id = $1`,
     [paymentId],
   );
   if (!payment || (ownerId && payment.user_id !== ownerId)) throw ApiError.notFound("Payment not found.");
