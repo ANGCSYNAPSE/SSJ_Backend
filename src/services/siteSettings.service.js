@@ -11,7 +11,7 @@ const KEY = "site";
 export const DEFAULTS = {
   organisation: {
     name: "Shyam Jagat Foundation",
-    tagline: "Faith, Service, Humanity",
+    tagline: "सहयोग, सेवा और समर्पण",
     contactEmail: "shyamjagatindia@gmail.com",
     phone: "+91 99900 53600",
     whatsapp: "+91 99900 53600",

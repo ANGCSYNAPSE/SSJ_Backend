@@ -121,7 +121,7 @@ export function renderDocumentPdf(doc) {
   // Header band
   pdf.rect(0, 0, PAGE_W, 86, MAROON);
   pdf.text("SHYAM JAGAT", 40, 28, { size: 24, bold: true, color: [1, 1, 1] });
-  pdf.text("Faith, Service, Humanity", 40, 58, { size: 10, color: [0.96, 0.85, 0.7] });
+  pdf.text("Sahyog, Seva aur Samarpan", 40, 58, { size: 10, color: [0.96, 0.85, 0.7] });
   pdf.text(doc.title, PAGE_W - 40, 32, { size: 24, bold: true, color: [1, 0.78, 0.5], align: "right" });
   pdf.rect(0, 86, PAGE_W, 4, ORANGE);
 
