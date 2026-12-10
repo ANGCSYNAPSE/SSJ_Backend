@@ -33,7 +33,7 @@ import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevel
  *   post:
  *     tags: [Upgrades]
  *     summary: Ask to serve at a place as a designation
- *     description: "{ level, area?, designation, note? }. Nothing is paid yet: the team approves it and sets the fee."
+ *     description: "{ level, area?, designation, otherDesignation?, note?, application?: { occupation, organisation?, experience?, about, why } }. otherDesignation goes with designation Other. Nothing is paid yet: the team approves it and sets the fee."
  *     security: [{ bearerAuth: [] }]
  * /api/v1/me/upgrades/{id}/pay:
  *   post:

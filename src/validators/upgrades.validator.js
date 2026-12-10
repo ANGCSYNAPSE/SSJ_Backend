@@ -15,7 +15,20 @@ export const upgradeRequestSchema = z
     level: z.string().trim().min(1).max(30),
     area: optionalText(160),
     designation: z.string().trim().min(1, "Choose a designation.").max(40),
+    /** the post in their own words, when they chose "Other" */
+    otherDesignation: optionalText(40),
     note: optionalText(1000),
+    /** their answers on the application form (an older website sends none) */
+    application: z
+      .object({
+        occupation: z.string().trim().min(2, "Choose your occupation.").max(80),
+        organisation: optionalText(120),
+        experience: optionalText(1000),
+        about: z.string().trim().min(10, "Tell us a little about yourself.").max(1000),
+        why: z.string().trim().min(10, "Tell us why you would like to join.").max(1000),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -27,6 +40,8 @@ export const upgradeAcceptSchema = z
   .object({
     amount: z.number().int().min(0).max(5_000_000),
     note: optionalText(1000),
+    /** the post the team gives, when it is not the one they asked for */
+    designation: optionalText(40),
   })
   .strict();
 

@@ -38,10 +38,34 @@ export const DEFAULT_LEVELS = [
   { key: "society", name: "Society Member", hindi: "सोसाइटी सदस्य", price: 5100, enabled: true },
   { key: "colony", name: "Colony Member", hindi: "कॉलोनी सदस्य", price: 3100, enabled: true },
   { key: "village", name: "Village Member", hindi: "ग्राम सदस्य", price: 1100, enabled: true },
+  // two teams outside India's tree. Last, so joining one never replaces a level held in it; their fees are the admin's to set
+  { key: "management", name: "Management Member", hindi: "प्रबंधन सदस्य", price: 0, enabled: true },
+  { key: "international", name: "International Member", hindi: "अंतर्राष्ट्रीय सदस्य", price: 0, enabled: true },
 ];
 
+/** Levels with a team of their own (its places and posts are kept in that team); every other level is in the National team. */
+const OWN_TEAM = ["management", "international"];
+const teamOf = (levelKey) => (OWN_TEAM.includes(levelKey) ? levelKey : "national");
+
 /** The posts a member can ask for, in any team and at any place (the same list everywhere for now). */
-export const DESIGNATIONS = ["President", "Vice President", "General Secretary", "Secretary", "Trustee", "Member"];
+export const DESIGNATIONS = ["President", "Vice President", "General Secretary", "Secretary", "Treasurer", "Member"];
+/** A level with its own list of posts goes here, e.g. { village: ["President", "Secretary", "Member"] }. The rest use DESIGNATIONS. */
+const DESIGNATIONS_BY_LEVEL = {};
+const designationsFor = (levelKey) => DESIGNATIONS_BY_LEVEL[levelKey] ?? DESIGNATIONS;
+/** Choosing this lets the member write the post they want; the team decides. */
+export const OTHER_DESIGNATION = "Other";
+
+/** How many places a level needs named, from the state down ("Rajasthan › Sikar › Reengus" is three). */
+const PLACES_NEEDED = { international: 1, state: 1, district: 2, town: 3, village: 3, sector: 4, colony: 4, society: 4 };
+const placesIn = (area) => (area && area !== "India" ? area.split("›").map((n) => n.trim()).filter(Boolean) : []);
+
+/** Whether the database keeps application answers yet (migration 079). Once it does, it is not asked again. */
+let keepsApplications = false;
+async function canKeepApplications() {
+  if (keepsApplications) return true;
+  const rows = await sql(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'member_upgrades' AND column_name = 'application'`).catch(() => []);
+  return (keepsApplications = rows.length > 0);
+}
 
 const isMissing = (error) => error?.code === "42P01" || error?.code === "42703";
 
@@ -49,7 +73,9 @@ const isMissing = (error) => error?.code === "42P01" || error?.code === "42703";
 export async function readLevels() {
   const [row] = await sql(`SELECT value FROM app_settings WHERE key = $1`, [SETTINGS_KEY]).catch(() => []);
   const list = Array.isArray(row?.value?.levels) && row.value.levels.length ? row.value.levels : DEFAULT_LEVELS;
-  return list.map((l, i) => ({
+  // levels saved before these teams could be asked for: they are added (the admin closes one by switching it off)
+  const added = DEFAULT_LEVELS.filter((d) => OWN_TEAM.includes(d.key) && !list.some((l) => l.key === d.key));
+  return [...list, ...added].map((l, i) => ({
     key: String(l.key),
     name: String(l.name),
     hindi: l.hindi ? String(l.hindi) : null,
@@ -102,6 +128,7 @@ const publicRow = (row) => {
     fromLevel: r.fromLevel,
     area: r.area,
     note: r.note,
+    application: r.application ?? null,
     price: r.price,
     credit: r.credit,
     amount: r.amount,
@@ -133,6 +160,9 @@ export async function myUpgrades(userId) {
       credit,
       paymentsPaused: env.paymentsPaused,
       designations: DESIGNATIONS,
+      designationsByLevel: DESIGNATIONS_BY_LEVEL,
+      // the website sends the full application form (and "Other" posts) only when it can be kept
+      applicationForm: await canKeepApplications(),
       term: await termOf(userId),
       levels: levels
         .filter((l) => l.enabled)
@@ -181,11 +211,16 @@ export async function termOf(userId) {
  * The price and credit are kept as the team's suggestion (the level's price, less what their current level cost when this
  * is a bigger level than the one they hold).
  */
-export async function request(user, { level: key, area, designation, note }) {
+export async function request(user, { level: key, area, designation: asked, otherDesignation, note, application }) {
   const levels = await readLevels();
   const level = levelOf(levels, key);
   if (!level || !level.enabled) throw ApiError.badRequest("This member level is not open just now.");
-  if (!DESIGNATIONS.includes(designation)) throw ApiError.badRequest("Choose a designation.");
+  const other = asked === OTHER_DESIGNATION;
+  if (!other && !designationsFor(level.key).includes(asked)) throw ApiError.badRequest("Choose a designation.");
+  if (other && !otherDesignation) throw ApiError.badRequest("Write the designation you would like.");
+  if (placesIn(area).length < (PLACES_NEEDED[level.key] ?? 0)) throw ApiError.badRequest("Choose the complete place where you will serve.");
+  if ((other || application) && !(await canKeepApplications())) throw ApiError.badRequest("The application form is being updated. Please try again a little later.");
+  const designation = other ? otherDesignation : asked;
   const term = await termOf(user.id);
   if (term) {
     throw ApiError.conflict(
@@ -205,11 +240,17 @@ export async function request(user, { level: key, area, designation, note }) {
   const { current, credit: paid } = await creditFor(user.id);
   const now = levelOf(levels, current);
   const credit = now && level.rank < now.rank ? Math.min(paid, level.price) : 0;
+  const values = [user.id, level.key, level.name, current, area || null, designation, note || null, level.price, credit, env.paymentsPaused ? "offline" : "online"];
+  const answers = application || other ? JSON.stringify({ ...application, requestedDesignation: designation, otherDesignation: other }) : null;
   const [row] = await sql(
-    `INSERT INTO member_upgrades (user_id, level_key, level_name, from_level, area, designation, note, price, credit, amount, payable, status, pay_method)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 0, 'requested', $10) RETURNING *`,
-    [user.id, level.key, level.name, current, area || null, designation, note || null, level.price, credit, env.paymentsPaused ? "offline" : "online"],
-  );
+    `INSERT INTO member_upgrades (user_id, level_key, level_name, from_level, area, designation, note, price, credit, amount, payable, status, pay_method${answers ? ", application" : ""})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 0, 'requested', $10${answers ? ", $11::jsonb" : ""}) RETURNING *`,
+    answers ? [...values, answers] : values,
+  ).catch((error) => {
+    // two sent at the same moment: only one can be open
+    if (error?.code === "23505") throw ApiError.conflict("Your request is already with the team.");
+    throw error;
+  });
   await audit(user.id, "upgrade.request", row.id, { level: level.key, designation, area: area || null });
   return publicRow(row);
 }
@@ -313,28 +354,32 @@ const postOf = (row) => `${row.designation && row.designation !== "Member" ? `${
 
 /** The kind of body each step of a place is, by its depth (state › district › city or tehsil › ...) and the level asked for. */
 function bodyTypes(depth, levelKey) {
+  if (levelKey === "international") return ["Country", "State", "City", "Locality", "Locality"].slice(0, depth);
   const rural = levelKey === "village";
+  // a village named straight under its district (not in the government's list, so its tehsil is not known)
+  if (rural && depth === 3) return ["State", "District", "Village"];
   return ["State", "District", rural ? "Tehsil" : "City", rural ? "Village" : "Sector", levelKey === "society" ? "Society" : "Locality"].slice(0, depth);
 }
 
 /**
- * The member takes their post in the National team: the bodies for their place are found (or added, from India down) and
+ * The member takes their post in their team: the bodies for their place are found (or added, from the team's top down) and
  * they are appointed there with their designation, approved and shown in the team directory, on their profile and card.
  * The fee was settled through the upgrade, so the post is marked complimentary in the team's own fee ledger (it is never
  * charged twice). Never stops the upgrade itself.
  */
 export async function placeInTeam(row) {
   try {
-    const [root] = await sql(`SELECT id FROM org_bodies WHERE team = 'national' AND parent_id IS NULL`);
+    const team = teamOf(row.level_key);
+    const [root] = await sql(`SELECT id FROM org_bodies WHERE team = $1 AND parent_id IS NULL`, [team]);
     if (!root) return;
     const names = row.area && row.area !== "India" ? row.area.split("›").map((n) => n.trim()).filter(Boolean).slice(0, 5) : [];
     const types = bodyTypes(names.length, row.level_key);
     let parent = root.id;
     for (const [i, name] of names.entries()) {
-      const find = () => sql(`SELECT id FROM org_bodies WHERE parent_id = $1 AND team = 'national' AND lower(name) = lower($2)`, [parent, name]);
+      const find = () => sql(`SELECT id FROM org_bodies WHERE parent_id = $1 AND team = $3 AND lower(name) = lower($2)`, [parent, name, team]);
       let [body] = await find();
       if (!body) {
-        await sql(`INSERT INTO org_bodies (team, parent_id, name, type) VALUES ('national', $1, $2, $3) ON CONFLICT DO NOTHING`, [parent, name.slice(0, 160), types[i]]);
+        await sql(`INSERT INTO org_bodies (team, parent_id, name, type) VALUES ($4, $1, $2, $3) ON CONFLICT DO NOTHING`, [parent, name.slice(0, 160), types[i], team]);
         [body] = await find();
       }
       if (!body) return;
@@ -344,13 +389,13 @@ export async function placeInTeam(row) {
     const findDesignation = () => sql(`SELECT id FROM designations WHERE lower(name) = lower($1)`, [title]);
     let [designation] = await findDesignation();
     if (!designation) {
-      await sql(`INSERT INTO designations (name, teams, rank, requires_approval) VALUES ($1, '["national"]', $2, TRUE) ON CONFLICT DO NOTHING`, [title, 10 + DESIGNATIONS.indexOf(title)]);
+      await sql(`INSERT INTO designations (name, teams, rank, requires_approval) VALUES ($1, $3::jsonb, $2, TRUE) ON CONFLICT DO NOTHING`, [title, 10 + (DESIGNATIONS.includes(title) ? DESIGNATIONS.indexOf(title) : DESIGNATIONS.length), JSON.stringify([team])]);
       [designation] = await findDesignation();
     }
     if (!designation) return;
     await sql(
       `INSERT INTO team_appointments (user_id, body_id, designation_id, team, status, is_public, source, complimentary, complimentary_reason, note, admin_note, decided_by, decided_at, valid_until, history)
-       VALUES ($1, $2, $3, 'national', 'approved', TRUE, 'admin', TRUE, 'Settled through the member upgrade', $4, $5, $6, NOW(),
+       VALUES ($1, $2, $3, $10, 'approved', TRUE, 'admin', TRUE, 'Settled through the member upgrade', $4, $5, $6, NOW(),
                COALESCE($8::timestamptz, NOW()) + make_interval(months => $9::int), $7::jsonb)
        ON CONFLICT DO NOTHING`,
       [
@@ -363,6 +408,7 @@ export async function placeInTeam(row) {
         JSON.stringify([{ at: new Date().toISOString(), by: "admin", action: "approved", via: "member_upgrade", upgradeId: row.id }]),
         row.decided_at ?? null,
         TERM_MONTHS,
+        team,
       ],
     );
     await Promise.all([rebuildAllocations(row.user_id).catch((e) => console.error("[allocations]", e.message)), syncTeamCertificates(row.user_id)]);
@@ -408,18 +454,18 @@ async function complete(row) {
  * The team approves a request and sets its fee (what the member will pay; points can pay part of it). With no fee the
  * upgrade is done at once; otherwise the member is told to pay.
  */
-export async function accept(id, adminId, { amount, note }) {
+export async function accept(id, adminId, { amount, note, designation }) {
   const fee = Math.max(0, Math.floor(Number(amount) || 0));
   const [row] = await sql(
     `UPDATE member_upgrades
         SET status = CASE WHEN $3::int = 0 THEN 'approved' ELSE 'pending_payment' END,
             amount = $3::int, payable = $3::int, points_redeemed = 0, points_discount = 0,
-            accepted_at = NOW(), accepted_by = $2, admin_note = $4,
+            accepted_at = NOW(), accepted_by = $2, admin_note = $4, designation = COALESCE($5, designation),
             paid_at = CASE WHEN $3::int = 0 THEN NOW() ELSE NULL END,
             decided_by = CASE WHEN $3::int = 0 THEN $2::uuid ELSE NULL END,
             decided_at = CASE WHEN $3::int = 0 THEN NOW() ELSE NULL END
       WHERE id = $1 AND status = 'requested' RETURNING *`,
-    [id, adminId, fee, note || null],
+    [id, adminId, fee, note || null, designation || null],
   );
   if (!row) throw ApiError.badRequest("Only a new request can be approved here. Please refresh.");
   await audit(adminId, "upgrade.accept", row.id, { level: row.level_key, designation: row.designation, fee, user: row.user_id });
