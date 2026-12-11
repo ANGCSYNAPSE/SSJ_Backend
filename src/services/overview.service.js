@@ -1,5 +1,6 @@
 import { sql } from "../config/database.js";
 import { rowToEntity } from "../db/sqlRepository.js";
+import { teamName } from "../utils/teamName.js";
 import { MAIN_MEMBER_ID, mainAccountIdNow } from "./referrals.service.js";
 
 /**
@@ -47,7 +48,7 @@ export async function overviewFor(userId) {
     safe(
       () =>
         sql(
-          `SELECT a.id, a.status, a.valid_until, d.name AS designation, b.name AS body, b.team
+          `SELECT a.id, a.status, a.valid_until, d.name AS designation, b.name AS body, b.type AS body_type, b.team
              FROM team_appointments a JOIN designations d ON d.id = a.designation_id JOIN org_bodies b ON b.id = a.body_id
             WHERE a.user_id = $1 AND a.status IN ('approved', 'pending_payment', 'pending_approval') ORDER BY a.status = 'approved' DESC, d.rank`,
           [userId],
@@ -109,7 +110,7 @@ export async function overviewFor(userId) {
     },
     membership: membership?.valid_from ? { validFrom: membership.valid_from, validUntil: membership.valid_until, active: new Date(membership.valid_until) > new Date() } : null,
     category: plan ? { name: plan.name, slug: plan.slug } : null,
-    team: team.map(rowToEntity),
+    team: team.map(rowToEntity).map(({ bodyType, ...post }) => ({ ...post, teamName: teamName(post.team, bodyType) })),
     points: points?.total ?? null,
     referrals: referrals?.n ?? 0,
     seva: seva ? { verified: seva.verified, waiting: seva.waiting, hours: seva.hours } : null,

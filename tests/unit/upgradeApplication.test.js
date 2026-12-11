@@ -71,9 +71,8 @@ describe("the Management and International teams", () => {
   });
   it("International needs a country; Management needs no place", async () => {
     keeps = true;
-    await assert.rejects(request(user, { level: "international", designation: "Member", application: answers }), /complete place/);
-    await request(user, { level: "international", area: "Nepal", designation: "Member", application: answers });
-    await request(user, { level: "management", designation: "Secretary", application: answers });
+    await assert.rejects(request(user, { level: "international", designation: "Member", application: answers }), /coming soon/);
+    await assert.rejects(request(user, { level: "management", designation: "Secretary", application: answers }), /coming soon/);
   });
   it("the post is taken in that team, not the National one", async () => {
     resetDb(

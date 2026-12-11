@@ -1049,8 +1049,12 @@ export async function recalculate(adminId) {
 
 /* ───────── Choosing one's own code ───────── */
 
-/** Codes nobody may choose: they could be mistaken for the organisation or for a test. */
-const RESERVED = /^(ADMIN|ADMINISTRATOR|SHYAMJAGAT|SHYAM|SHRISHYAM|SJADMIN|SUPPORT|HELP|OFFICIAL|TEST|NULL|UNDEFINED|REFERRAL|REFER)$/;
+/**
+ * Codes nobody may choose: they could be mistaken for the organisation or for a test, or are a page of the website (a code is
+ * also a short link, shyamjagat.com/<code>).
+ */
+const RESERVED =
+  /^(ADMIN|ADMINISTRATOR|SHYAMJAGAT|SHYAM|SHRISHYAM|SJADMIN|SUPPORT|HELP|OFFICIAL|TEST|NULL|UNDEFINED|REFERRAL|REFER|AARTI|ABOUT|ARTISTS|BLOG|CARD|CERTIFICATE|CERTIFICATES|CONTACT|DHARAMSHALA|DONATION|EVENTS|INITIATIVES|LOGIN|MANDIR|NOTIFICATIONS|ORGANISATIONS|PRIVACY|PROFILE|REGISTER|SERVICES|SEVA|SIGNUP|TEAM|TERMS)$/;
 /** Each person may hold two codes of their own at once: slot 1 (the main one) and slot 2. */
 export const CODE_SLOTS = [1, 2];
 

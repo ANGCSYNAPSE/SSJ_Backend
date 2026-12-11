@@ -10,7 +10,8 @@ import pg from "pg";
  * Runs automatically at the end of `npm run migrate`, and on its own with `npm run seed`.
  *
  * Safe to run any number of times: an account is only inserted when no live user has that email (or that id) yet, so an
- * existing account, and any password changed since, is never overwritten.
+ * existing account, and any password changed since, is never overwritten. An account the team deleted (it is in
+ * deleted_users) stays deleted.
  *
  * Both accounts were copied from the live database. Passwords are stored only as bcrypt hashes, so each signs in with the
  * same password as there. To seed a different first admin, set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD (plain text; it is
@@ -86,9 +87,18 @@ async function makeMainAccount(client, userId) {
   console.log(rowCount ? `+ set ${MAIN_ACCOUNT.email} as the main account` : "- a main account is already chosen");
 }
 
-/** Inserts each missing account. `client` is a connected pg.Client (or Pool). */
+/** Whether this account was here and was deleted (moved to deleted_users, migration 078). */
+async function wasDeleted(client, { id, email }) {
+  const { rows: [table] } = await client.query(`SELECT to_regclass('public.deleted_users') IS NOT NULL AS ready`);
+  if (!table.ready) return false;
+  const { rowCount } = await client.query(`SELECT 1 FROM deleted_users WHERE id = $1::uuid OR lower(email) = lower($2) LIMIT 1`, [id, email]);
+  return rowCount > 0;
+}
+
+/** Inserts each missing account, but never one that was deleted. `client` is a connected pg.Client (or Pool). */
 export async function seedAccounts(client) {
   for (const a of await accountsToSeed()) {
+    const deleted = await wasDeleted(client, a);
     const { rowCount } = await client.query(
       `INSERT INTO users (
          id, full_name, email, mobile, password_hash, role, is_member, is_verified, verified_at, is_blocked,
@@ -96,16 +106,16 @@ export async function seedAccounts(client) {
        )
        SELECT $1::uuid, $2::varchar, $3::varchar, $4::varchar, $5::text, $6::user_role, $7::boolean, TRUE, NOW(), FALSE,
               $8, $9, $10, $11::boolean, $12, $13::jsonb, $14, $15
-       WHERE NOT EXISTS (
+       WHERE NOT $16::boolean AND NOT EXISTS (
          SELECT 1 FROM users WHERE id = $1::uuid OR (lower(email) = lower($3::varchar) AND deleted_at IS NULL)
        )`,
       [
         a.id, a.full_name, a.email, a.mobile, a.password_hash, a.role, a.is_member,
         a.location, a.avatar_url, a.card_code, a.card_enabled, a.bio,
-        JSON.stringify(a.social_links), a.referral_code, a.member_no,
+        JSON.stringify(a.social_links), a.referral_code, a.member_no, deleted,
       ],
     );
-    console.log(rowCount ? `+ seeded ${a.role} ${a.email}` : `- ${a.email} already exists`);
+    console.log(rowCount ? `+ seeded ${a.role} ${a.email}` : `- ${a.email} ${deleted ? "is not added: it was deleted or already exists" : "already exists"}`);
 
     if (a.isMain) {
       const [live] = (await client.query(

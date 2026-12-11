@@ -1,4 +1,5 @@
 import { sql } from "../config/database.js";
+import { teamName } from "../utils/teamName.js";
 
 /**
  * The columns safe to return to a client — password_hash is deliberately
@@ -32,6 +33,21 @@ export function toUser(row) {
     createdAt: row.created_at,
   };
 }
+
+const toDeletedUser = (r) => ({
+  id: r.id,
+  fullName: r.full_name,
+  email: r.email,
+  mobile: r.mobile,
+  role: r.role,
+  memberNo: r.member_no,
+  avatarUrl: r.avatar_url,
+  location: r.location,
+  joinedAt: r.joined_at,
+  deletedAt: r.deleted_at,
+  deletedBy: r.deleted_by_name,
+  referredBy: r.referred_by_name,
+});
 
 export const UserModel = {
   async findById(id) {
@@ -159,21 +175,53 @@ export const UserModel = {
     `;
     return {
       total: rows[0]?.total_rows ?? 0,
-      items: rows.map((r) => ({
-        id: r.id,
-        fullName: r.full_name,
-        email: r.email,
-        mobile: r.mobile,
-        role: r.role,
-        memberNo: r.member_no,
-        avatarUrl: r.avatar_url,
-        location: r.location,
-        joinedAt: r.joined_at,
-        deletedAt: r.deleted_at,
-        deletedBy: r.deleted_by_name,
-        referredBy: r.referred_by_name,
-      })),
+      items: rows.map(toDeletedUser),
     };
+  },
+
+  /**
+   * The deleted people who held a post in a team (President, Secretary...), newest first, each with their posts. See
+   * migration 077b (deleted_posts): until it has run there are none to show, and `ready` is false.
+   */
+  async listDeletedDesignated({ q = "", limit = 50, offset = 0 } = {}) {
+    const find = q.trim();
+    const like = `%${find}%`;
+    try {
+      const rows = await sql`
+        SELECT d.id, d.full_name, d.email, d.mobile, d.role, d.member_no, d.joined_at, d.deleted_at,
+               d.data ->> 'avatar_url' AS avatar_url, d.data ->> 'location' AS location,
+               COALESCE(b.full_name, bd.full_name) AS deleted_by_name,
+               COALESCE(r.full_name, rd.full_name) AS referred_by_name,
+               p.posts, COUNT(*) OVER()::int AS total_rows
+          FROM deleted_users d
+          JOIN LATERAL (
+            SELECT jsonb_agg(jsonb_build_object(
+                     'id', x.id, 'designation', x.designation, 'place', x.place, 'placeType', x.place_type, 'path', x.place_path, 'team', x.team,
+                     'status', x.status, 'since', x.since, 'validUntil', x.valid_until, 'fromLog', x.source = 'log'
+                   ) ORDER BY x.status = 'approved' DESC, x.since DESC) AS posts,
+                   string_agg(concat_ws(' ', x.designation, x.place_path, x.place), ' ') AS words
+              FROM deleted_posts x WHERE x.user_id = d.id
+          ) p ON p.posts IS NOT NULL
+          LEFT JOIN users b ON b.id = d.deleted_by
+          LEFT JOIN deleted_users bd ON bd.id = d.deleted_by
+          LEFT JOIN users r ON r.id = d.referred_by
+          LEFT JOIN deleted_users rd ON rd.id = d.referred_by
+         WHERE ${find} = '' OR d.full_name ILIKE ${like} OR d.email ILIKE ${like} OR d.mobile ILIKE ${like} OR d.member_no ILIKE ${like} OR p.words ILIKE ${like}
+         ORDER BY d.deleted_at DESC
+         LIMIT ${Number(limit)} OFFSET ${Number(offset)}
+      `;
+      return {
+        ready: true,
+        total: rows[0]?.total_rows ?? 0,
+        items: rows.map((r) => ({
+          ...toDeletedUser(r),
+          posts: r.posts.map(({ team, placeType, ...post }) => ({ ...post, teamName: team ? teamName(team, placeType) : null })),
+        })),
+      };
+    } catch (error) {
+      if (error?.code === "42P01") return { ready: false, total: 0, items: [] };
+      throw error;
+    }
   },
 
   async setPassword(id, passwordHash) {

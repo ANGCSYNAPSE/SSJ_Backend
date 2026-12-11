@@ -23,8 +23,8 @@ export const DEFAULTS = {
     liveUrl: "https://www.youtube.com/channel/UCT-3fEwrrxlwMrWgMvoqt-w/live",
     channelUrl: "https://www.youtube.com/@ShriShyamDarshan",
   },
-  // The one design every member's certificate of appreciation is drawn in (they do not choose it). "sapphire" = Royal Blue.
-  certificate: { design: "sapphire" },
+  // The one design every member's certificate of appreciation is drawn in (they do not choose it). "shyam" = Shyam Classic, in saffron.
+  certificate: { design: "shyam" },
 };
 
 /** The certificate designs the website can draw. */

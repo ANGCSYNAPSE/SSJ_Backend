@@ -132,6 +132,18 @@ adminUsersRouter.get(
   }),
 );
 
+/** The deleted people who held a post in a team, with their posts: ?q= also searches the post and the place. */
+adminUsersRouter.get(
+  "/deleted-designated",
+  ...requireAdmin,
+  asyncHandler(async (req, res) => {
+    const q = String(req.query.q ?? "").slice(0, 80);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    sendSuccess(res, { data: await UserModel.listDeletedDesignated({ q, limit, offset }) });
+  }),
+);
+
 adminUsersRouter.get(
   "/:id",
   ...requireAdmin,

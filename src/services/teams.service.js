@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { sql } from "../config/database.js";
 import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
+import { teamName } from "../utils/teamName.js";
 import { rowToEntity } from "../db/sqlRepository.js";
 import { NotificationModel } from "../models/notification.model.js";
 import { isVolunteerOnly } from "./access.service.js";
@@ -602,7 +603,7 @@ export async function myTeam(userId) {
       id: a.id,
       status: a.status,
       team: a.team,
-      teamName: TEAM_NAMES[a.team],
+      teamName: teamName(a.team, path.at(-1)?.type),
       designation: a.designation,
       responsibilities: a.responsibilities ?? null,
       benefits: a.designationBenefits ?? [],
@@ -662,7 +663,8 @@ export async function listAppointments({ status = null, team = null, bodyId = nu
   const bodies = await listBodies({ includeInactive: true });
   return rows.map((r) => {
     const a = entity(r);
-    return { ...a, path: pathOf(bodies, a.bodyId).map((b) => b.name).join(" / ") };
+    const path = pathOf(bodies, a.bodyId);
+    return { ...a, teamName: teamName(a.team, path.at(-1)?.type), path: path.map((b) => b.name).join(" / ") };
   });
 }
 

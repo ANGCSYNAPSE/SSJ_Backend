@@ -45,6 +45,8 @@ export const DEFAULT_LEVELS = [
 
 /** Levels with a team of their own (its places and posts are kept in that team); every other level is in the National team. */
 const OWN_TEAM = ["management", "international"];
+/** Teams that are announced but cannot be asked for yet. Empty this list to open them. */
+const COMING_SOON = ["management", "international"];
 const teamOf = (levelKey) => (OWN_TEAM.includes(levelKey) ? levelKey : "national");
 
 /** The posts a member can ask for, in any team and at any place (the same list everywhere for now). */
@@ -215,6 +217,7 @@ export async function request(user, { level: key, area, designation: asked, othe
   const levels = await readLevels();
   const level = levelOf(levels, key);
   if (!level || !level.enabled) throw ApiError.badRequest("This member level is not open just now.");
+  if (COMING_SOON.includes(level.key)) throw ApiError.badRequest("This team is coming soon. Please choose another team for now.");
   const other = asked === OTHER_DESIGNATION;
   if (!other && !designationsFor(level.key).includes(asked)) throw ApiError.badRequest("Choose a designation.");
   if (other && !otherDesignation) throw ApiError.badRequest("Write the designation you would like.");

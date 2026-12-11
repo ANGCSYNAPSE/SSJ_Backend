@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { sql } from "../config/database.js";
 import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
+import { renameTeam, teamName, teamNames } from "../utils/teamName.js";
 import { rowToEntity } from "../db/sqlRepository.js";
 import { NotificationModel } from "../models/notification.model.js";
 
@@ -20,7 +21,6 @@ export const DESIGNS = ["shyam", "royal", "sapphire", "emerald", "golden", "temp
 export const RULES = ["manual", "membership", "volunteer", "referrals", "event", "team", "seva"];
 export const CATEGORIES = ["membership", "volunteer", "seva", "referral", "event", "team", "special"];
 const LIVE = ["issued", "pending"];
-const TEAM_NAMES = { management: "Management Team", national: "National Team", international: "International Team" };
 const NEEDS_UPDATE = "The database needs its update first: run `npm run migrate` on the backend.";
 const missingSchema = (error) => error?.code === "42703" || error?.code === "42P01";
 const entity = (row) => rowToEntity(row);
@@ -503,7 +503,7 @@ export async function syncTeamCertificates(userId) {
   try {
     const appointments = await sql(
       `SELECT a.id, a.status, a.designation_id, a.body_id, COALESCE(a.decided_at, a.updated_at) AS since, d.name AS designation,
-              d.certificate_eligible, b.name AS place, b.team
+              d.certificate_eligible, b.name AS place, b.type AS place_type, b.team
          FROM team_appointments a JOIN designations d ON d.id = a.designation_id JOIN org_bodies b ON b.id = a.body_id
         WHERE a.user_id = $1`,
       [userId],
@@ -519,9 +519,10 @@ export async function syncTeamCertificates(userId) {
           await sql(`UPDATE certificates SET status = 'ended', revoked_at = NOW(), revoke_reason = 'The appointment ended.' WHERE id = $1 AND status IN ('issued', 'pending')`, [held.id]);
         continue;
       }
-      const type = types.get(`${a.team}_team`);
-      if (!type?.isActive) continue;
-      const detail = { designationId: a.designation_id, bodyId: a.body_id, designation: a.designation, place: a.place, team: a.team, teamName: TEAM_NAMES[a.team], date: a.since };
+      const found = types.get(`${a.team}_team`);
+      if (!found?.isActive) continue;
+      const type = { ...found, names: renameTeam(found.names, a.team, a.place_type) };
+      const detail = { designationId: a.designation_id, bodyId: a.body_id, designation: a.designation, place: a.place, team: a.team, teamName: teamName(a.team, a.place_type), date: a.since };
       const title = `${a.designation}, ${a.place}`;
       if (!held) {
         await create({ userId, type, title, detail, appointmentId: a.id, pending: type.requiresApproval });
@@ -550,15 +551,18 @@ const SELECT = `
   SELECT c.*, u.full_name, u.name_translations, u.mobile, u.email,
          y.key AS type_key, y.names AS type_names, y.category AS type_category,
          e.slug AS event_slug, e.start_date AS event_date, e.city AS event_city, e.location AS event_location,
-         r.number AS replaced_by_number
+         r.number AS replaced_by_number, tb.type AS place_type
     FROM certificates c
     JOIN users u ON u.id = c.user_id
     LEFT JOIN certificate_types y ON y.id = c.type_id
     LEFT JOIN events e ON e.id = c.event_id
-    LEFT JOIN certificates r ON r.id = c.replaced_by`;
+    LEFT JOIN certificates r ON r.id = c.replaced_by
+    -- a team certificate: the kind of place they serve in, which says which team it is
+    LEFT JOIN org_bodies tb ON tb.id::text = c.detail ->> 'bodyId'`;
 
 const listed = (row) => {
-  const { nameTranslations, typeNames, mobile, email, ...rest } = entity(row);
+  const { nameTranslations, typeNames: names, placeType, mobile, email, ...rest } = entity(row);
+  const typeNames = renameTeam(names, rest.detail?.team, placeType);
   return { ...rest, holder: row.full_name, holderNames: nameTranslations ?? {}, typeName: typeNames?.en ?? row.kind, typeNames: typeNames ?? {}, mobile, email };
 };
 
@@ -608,11 +612,12 @@ export async function verifyCertificate(number) {
   const chosen = row.template_id ?? type?.template_id;
   const [template] = (chosen ? await sql(`${TEMPLATE} WHERE id = $1`, [chosen]) : []).concat(await sql(`${TEMPLATE} WHERE is_default LIMIT 1`));
   const detail = row.detail ?? {};
+  const typeNames = renameTeam(type?.names ?? {}, detail.team, row.place_type);
   return {
     number: row.number,
     kind: row.kind,
-    typeName: type?.names?.en ?? row.kind,
-    typeNames: type?.names ?? {},
+    typeName: typeNames.en ?? row.kind,
+    typeNames,
     title: row.title,
     status: row.status,
     lang: row.lang ?? "en",
@@ -628,6 +633,7 @@ export async function verifyCertificate(number) {
       place: detail.place ?? null,
       designation: detail.designation ?? null,
       team: detail.team ?? null,
+      teamNames: detail.team ? teamNames(detail.team, row.place_type) : null,
       count: detail.count ?? null,
       titles: detail.titles ?? null,
       eventPlace: detail.place ?? row.event_city ?? row.event_location ?? null,
