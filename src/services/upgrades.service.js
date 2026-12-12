@@ -54,6 +54,40 @@ export const DESIGNATIONS = ["President", "Vice President", "General Secretary",
 /** A level with its own list of posts goes here, e.g. { village: ["President", "Secretary", "Member"] }. The rest use DESIGNATIONS. */
 const DESIGNATIONS_BY_LEVEL = {};
 const designationsFor = (levelKey) => DESIGNATIONS_BY_LEVEL[levelKey] ?? DESIGNATIONS;
+/** The kinds of body each level's posts are for, as the Teams page names them (a designation for "any kind" suits every level). */
+const LEVEL_TYPES = {
+  national: ["Country"],
+  state: ["State", "Union Territory"],
+  district: ["District"],
+  town: ["City", "Town", "Tehsil"],
+  sector: ["Sector", "Colony", "Society", "Locality"],
+  colony: ["Sector", "Colony", "Society", "Locality"],
+  society: ["Sector", "Colony", "Society", "Locality"],
+  village: ["Village"],
+  management: ["Management", "Department"],
+  international: ["International", "Country"],
+};
+
+/**
+ * The posts a member may ask for at each level, from the designations the admin keeps on the Teams page: those switched on,
+ * in the level's team, and for any kind of body or for the level's kind. A level the admin has set nothing for keeps the
+ * usual list.
+ */
+export async function designationsByLevel(levels) {
+  const rows = await sql(`SELECT name, teams, body_types FROM designations WHERE is_active ORDER BY rank, lower(name)`).catch(() => []);
+  const out = {};
+  for (const level of levels) {
+    const team = teamOf(level.key);
+    const types = LEVEL_TYPES[level.key] ?? [];
+    const names = rows
+      .filter((r) => (r.teams ?? []).includes(team) && (!(r.body_types ?? []).length || r.body_types.some((t) => types.includes(t))))
+      .map((r) => r.name)
+      .filter((name) => name !== OTHER_DESIGNATION);
+    out[level.key] = names.length ? [...new Set(names)] : designationsFor(level.key);
+  }
+  return out;
+}
+
 /** Choosing this lets the member write the post they want; the team decides. */
 export const OTHER_DESIGNATION = "Other";
 
@@ -162,7 +196,7 @@ export async function myUpgrades(userId) {
       credit,
       paymentsPaused: env.paymentsPaused,
       designations: DESIGNATIONS,
-      designationsByLevel: DESIGNATIONS_BY_LEVEL,
+      designationsByLevel: await designationsByLevel(levels),
       // the website sends the full application form (and "Other" posts) only when it can be kept
       applicationForm: await canKeepApplications(),
       term: await termOf(userId),
@@ -219,7 +253,7 @@ export async function request(user, { level: key, area, designation: asked, othe
   if (!level || !level.enabled) throw ApiError.badRequest("This level is not open just now.");
   if (COMING_SOON.includes(level.key)) throw ApiError.badRequest("This team is coming soon. Please choose another team for now.");
   const other = asked === OTHER_DESIGNATION;
-  if (!other && !designationsFor(level.key).includes(asked)) throw ApiError.badRequest("Choose a designation.");
+  if (!other && !(await designationsByLevel([level]))[level.key].includes(asked)) throw ApiError.badRequest("Choose a designation.");
   if (other && !otherDesignation) throw ApiError.badRequest("Write the designation you would like.");
   if (placesIn(area).length < (PLACES_NEEDED[level.key] ?? 0)) throw ApiError.badRequest("Choose the complete place where you will serve.");
   if ((other || application) && !(await canKeepApplications())) throw ApiError.badRequest("The application form is being updated. Please try again a little later.");

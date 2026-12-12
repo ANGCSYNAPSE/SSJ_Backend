@@ -106,18 +106,38 @@ export async function getDashboardStats() {
   };
 }
 
-/** Last 12 calendar months of paid donations, oldest first, zero-filled for months with no donations. */
+/**
+ * The last 12 calendar months, oldest first, zero-filled: the money received as seva (paid donations), as membership (paid
+ * member upgrades less refunds, and designation fees the team recorded) and as registration fees, and the new accounts.
+ * A part whose table is not there yet counts as nothing.
+ */
 export async function getDonationTrends() {
-  const rows = await sql(
-    `SELECT date_trunc('month', created_at) AS month_start,
-            SUM(amount_in_rupees)::numeric AS total
-     FROM donations
-     WHERE status = 'paid' AND created_at >= date_trunc('month', NOW()) - INTERVAL '11 months'
-     GROUP BY 1
-     ORDER BY 1`,
-  );
-
-  const byMonth = new Map(rows.map((row) => [row.month_start.toISOString().slice(0, 7), Number(row.total)]));
+  const since = `date_trunc('month', NOW()) - INTERVAL '11 months'`;
+  const monthly = (text) =>
+    sql(text).catch((error) => {
+      if (error?.code === "42P01" || error?.code === "42703") return [];
+      throw error;
+    });
+  const [seva, registration, membership, signups] = await Promise.all([
+    monthly(`SELECT date_trunc('month', created_at) AS month_start, SUM(amount_in_rupees)::float8 AS total
+               FROM donations WHERE status = 'paid' AND created_at >= ${since} GROUP BY 1`),
+    // the registration fee paid when signing up
+    monthly(`SELECT date_trunc('month', COALESCE(paid_at, created_at)) AS month_start, SUM(amount_in_rupees)::float8 AS total
+               FROM registration_payments WHERE status = 'paid' AND COALESCE(paid_at, created_at) >= ${since} GROUP BY 1`),
+    // membership: paid member upgrades (less refunds) and the payments the team recorded for designations
+    monthly(`SELECT month_start, SUM(total)::float8 AS total FROM (
+               SELECT date_trunc('month', paid_at) AS month_start, payable - refunded_amount AS total FROM member_upgrades
+                WHERE paid_at IS NOT NULL AND paid_at >= ${since}
+               UNION ALL
+               SELECT date_trunc('month', received_at), amount FROM payment_records
+                WHERE status = 'verified' AND method <> 'complimentary' AND received_at >= ${since}
+             ) money GROUP BY 1`),
+    monthly(`SELECT date_trunc('month', created_at) AS month_start, COUNT(*)::int AS total
+               FROM users WHERE deleted_at IS NULL AND role <> 'admin' AND created_at >= ${since} GROUP BY 1`),
+  ]);
+  const byMonth = (rows) => new Map(rows.map((row) => [new Date(row.month_start).toISOString().slice(0, 7), Number(row.total)]));
+  const [sevaBy, registrationBy, membershipBy, signupsBy] = [byMonth(seva), byMonth(registration), byMonth(membership), byMonth(signups)];
+  const rupees = (map, key) => Math.max(0, Math.round(map.get(key) ?? 0));
 
   const months = [];
   const cursor = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
@@ -127,7 +147,11 @@ export async function getDonationTrends() {
     const key = cursor.toISOString().slice(0, 7);
     months.push({
       month: cursor.toLocaleString("en-US", { month: "short", timeZone: "UTC" }),
-      totalRupees: byMonth.get(key) ?? 0,
+      year: cursor.getUTCFullYear(),
+      totalRupees: sevaBy.get(key) ?? 0,
+      registrationRupees: rupees(registrationBy, key),
+      membershipRupees: rupees(membershipBy, key),
+      signups: signupsBy.get(key) ?? 0,
     });
     cursor.setUTCMonth(cursor.getUTCMonth() + 1);
   }
@@ -172,4 +196,34 @@ export async function getActivityFeed(limit = 10) {
     message: messages[row.kind](row.actor),
     createdAt: row.created_at,
   }));
+}
+
+/**
+ * The money received day by day (India time) over the last 24 months, by kind: seva (paid donations), membership (paid
+ * member upgrades less refunds, and designation fees the team recorded) and registration fees. Only the days with money
+ * are listed, oldest first; the admin adds them up by day, month or any range it shows. A missing table counts as nothing.
+ */
+export async function getMoneyDays() {
+  const day = (column) => `(${column} AT TIME ZONE 'Asia/Kolkata')::date`;
+  const since = `date_trunc('month', NOW() AT TIME ZONE 'Asia/Kolkata') - INTERVAL '23 months'`;
+  const rows = await sql(`
+    SELECT to_char(d, 'YYYY-MM-DD') AS date,
+           COALESCE(SUM(amount) FILTER (WHERE kind = 'seva'), 0)::float8 AS seva,
+           COALESCE(SUM(amount) FILTER (WHERE kind = 'membership'), 0)::float8 AS membership,
+           COALESCE(SUM(amount) FILTER (WHERE kind = 'registration'), 0)::float8 AS registration
+      FROM (
+        SELECT ${day("COALESCE(paid_at, created_at)")} AS d, 'seva' AS kind, amount_in_rupees AS amount FROM donations WHERE status = 'paid'
+        UNION ALL
+        SELECT ${day("COALESCE(paid_at, created_at)")}, 'registration', amount_in_rupees FROM registration_payments WHERE status = 'paid'
+        UNION ALL
+        SELECT ${day("paid_at")}, 'membership', payable - refunded_amount FROM member_upgrades WHERE paid_at IS NOT NULL
+        UNION ALL
+        SELECT ${day("received_at")}, 'membership', amount FROM payment_records WHERE status = 'verified' AND method <> 'complimentary'
+      ) money
+     WHERE d >= ${since}
+     GROUP BY d ORDER BY d`).catch((error) => {
+    if (error?.code === "42P01" || error?.code === "42703") return null;
+    throw error;
+  });
+  return rows?.map((r) => ({ date: r.date, seva: Math.round(r.seva), membership: Math.round(r.membership), registration: Math.round(r.registration) })) ?? null;
 }

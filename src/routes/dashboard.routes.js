@@ -3,7 +3,7 @@ import { sql } from "../config/database.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAdmin } from "../middleware/auth.js";
-import { getActivityFeed, getDashboardStats, getDonationTrends } from "../services/dashboard.service.js";
+import { getActivityFeed, getDashboardStats, getDonationTrends, getMoneyDays } from "../services/dashboard.service.js";
 import { AWAITING_REVIEW, LIVE_REGISTRATIONS } from "../models/profile.model.js";
 import { waitingCount } from "../services/upgrades.service.js";
 
@@ -82,13 +82,14 @@ dashboardRouter.get(
   "/stats",
   ...requireAdmin,
   asyncHandler(async (_req, res) => {
-    const [stats, donationTrends, activity] = await Promise.all([
+    const [stats, donationTrends, activity, moneyDays] = await Promise.all([
       getDashboardStats(),
       getDonationTrends(),
       getActivityFeed(),
+      getMoneyDays(),
     ]);
 
-    sendSuccess(res, { data: { stats, donationTrends, activity } });
+    sendSuccess(res, { data: { stats, donationTrends, activity, moneyDays } });
   }),
 );
 

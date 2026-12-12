@@ -843,6 +843,17 @@ export async function registerByAdmin(input, adminId) {
   const { due } = await balanceOf(userId);
   if (!complimentary && due > 0) {
     await sql(`UPDATE team_appointments SET status = 'pending_payment', amount_due = $2 WHERE id = $1`, [row.id, due]);
+    // the fee is shown to them only now: the pop-up offers the breakdown and "Pay now"
+    await NotificationModel.notify(userId, {
+      kind: "info",
+      category: "payment",
+      title: `Pay the fee for ${designation.name}`,
+      message: `The team has registered you as ${designation.name}, ${body.name}. Pay ₹${due.toLocaleString("en-IN")} to confirm it.`,
+      link: "/profile#team",
+      dedupeKey: `team-registered-due:${row.id}`,
+      data: { type: "payment_request", appointmentId: row.id, amount: due },
+    }).catch(() => {});
+    await reallocate(userId);
     return { appointment: { ...entity(row), status: "pending_payment", amountDue: due }, due };
   }
   if (input.approve) return { appointment: await decide(row.id, { status: "approved" }, adminId), due: 0 };

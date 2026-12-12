@@ -3,7 +3,7 @@ import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { db, quietly, resetDb } from "./support/fakeDatabase.mjs";
 
-const { request, accept, placeInTeam, readLevels } = await import("../../src/services/upgrades.service.js");
+const { request, accept, placeInTeam, readLevels, designationsByLevel } = await import("../../src/services/upgrades.service.js");
 const { upgradeRequestSchema } = await import("../../src/validators/upgrades.validator.js");
 
 const user = { id: "u1" };
@@ -87,6 +87,41 @@ describe("the Management and International teams", () => {
     const made = db.log.find((q) => q.text.startsWith("INSERT INTO team_appointments"));
     assert.equal(made.params[9], "international");
     assert.equal(made.params[1], "nepal");
+  });
+});
+
+describe("the posts each level offers come from the Teams page", () => {
+  const kept = [
+    { name: "President", teams: ["national"], body_types: [] },
+    { name: "Convener", teams: ["national"], body_types: ["Village"] },
+    { name: "Coordinator", teams: ["international"], body_types: ["Country"] },
+    { name: "Member", teams: ["national", "international", "management"], body_types: [] },
+  ];
+  const levels = ["national", "village", "international", "management"].map((key) => ({ key }));
+  it("by team and kind of body", async () => {
+    resetDb(quietly((q) => (q.startsWith("SELECT name, teams, body_types FROM designations") ? kept : [])));
+    const by = await designationsByLevel(levels);
+    assert.deepEqual(by.national, ["President", "Member"]);
+    assert.deepEqual(by.village, ["President", "Convener", "Member"]);
+    assert.deepEqual(by.international, ["Coordinator", "Member"]);
+    assert.deepEqual(by.management, ["Member"]);
+  });
+  it("a level with nothing set keeps the usual list", async () => {
+    resetDb(quietly(() => []));
+    assert.ok((await designationsByLevel([{ key: "state" }])).state.includes("President"));
+  });
+  it("a post the admin did not open there is refused", async () => {
+    keeps = true;
+    resetDb(
+      quietly((q) => {
+        if (q.includes("information_schema")) return [{ "?column?": 1 }];
+        if (q.startsWith("SELECT name, teams, body_types FROM designations")) return kept;
+        if (q.startsWith("INSERT INTO member_upgrades")) return [{ id: "r1", status: "requested" }];
+        return [];
+      }),
+    );
+    await assert.rejects(request(user, { level: "national", designation: "Convener", application: answers }), /Choose a designation/);
+    await request(user, { level: "village", area: "Rajasthan › Sikar › Aloda", designation: "Convener", application: answers });
   });
 });
 
