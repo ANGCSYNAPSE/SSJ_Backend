@@ -262,23 +262,48 @@ async function bodyForPlace(levelKey, area) {
 /**
  * The posts at a place for a level, as the application form offers them, each with how many may hold it there (`vacancies`,
  * null = no limit), how many places are left, whether it is full, and who holds it now. A full post cannot be asked for.
+ * Posts are matched by name at that very place, whatever levels the admin opened them for (the form may offer the usual list
+ * at a level the admin set nothing for, and people may hold a post there all the same), so it works at every level.
  */
 export async function seatsFor(levelKey, area) {
   const levels = await readLevels();
   const level = levelOf(levels, levelKey);
   if (!level) throw ApiError.badRequest("Choose a team.");
   const names = (await designationsByLevel([level]))[level.key];
+  const lower = names.map((n) => n.toLowerCase());
   const bodyId = await bodyForPlace(level.key, area).catch(() => null);
-  // the teams module needs this one (for the posts made from upgrades), so it is loaded only when asked
-  const { designationSeats } = await import("./teams.service.js");
-  const seats = bodyId ? await designationSeats(bodyId).catch(() => []) : [];
-  const byName = new Map(seats.map((d) => [d.name.toLowerCase(), d]));
-  const limits = bodyId ? new Map() : new Map((await sql(`SELECT name, vacancies FROM designations WHERE is_active`).catch(() => [])).map((d) => [d.name.toLowerCase(), d.vacancies]));
+  const [limits, taken, holders] = await Promise.all([
+    sql(`SELECT lower(name) AS key, vacancies FROM designations WHERE lower(name) = ANY($1::text[])`, [lower]).catch(() => []),
+    bodyId
+      ? sql(
+          `SELECT lower(d.name) AS key, COUNT(*)::int AS n FROM team_appointments a JOIN designations d ON d.id = a.designation_id
+            WHERE a.body_id = $1 AND a.status = ANY($2::text[]) AND lower(d.name) = ANY($3::text[]) GROUP BY lower(d.name)`,
+          [bodyId, ["pending_payment", "pending_approval", "approved"], lower],
+        ).catch(() => [])
+      : [],
+    bodyId
+      ? sql(
+          `SELECT lower(d.name) AS key, u.id, u.full_name, u.avatar_url
+             FROM team_appointments a JOIN designations d ON d.id = a.designation_id JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL
+            WHERE a.body_id = $1 AND a.status = 'approved' AND lower(d.name) = ANY($2::text[])
+            ORDER BY a.created_at`,
+          [bodyId, lower],
+        ).catch(() => [])
+      : [],
+  ]);
+  const limitOf = new Map(limits.map((r) => [r.key, r.vacancies ?? null]));
+  const takenOf = new Map(taken.map((r) => [r.key, r.n]));
+  const holdersOf = new Map();
+  for (const h of holders) {
+    const list = holdersOf.get(h.key) ?? [];
+    if (!list.some((x) => x.id === h.id) && list.length < 12) list.push({ id: h.id, name: h.full_name, photoUrl: h.avatar_url ?? null });
+    holdersOf.set(h.key, list);
+  }
   return names.map((name) => {
-    const d = byName.get(name.toLowerCase());
-    if (d) return { name, vacancies: d.vacancies ?? null, seatsLeft: d.seatsLeft, full: d.full, holders: d.holders };
-    const vacancies = limits.get(name.toLowerCase()) ?? null;
-    return { name, vacancies, seatsLeft: vacancies, full: vacancies === 0, holders: [] };
+    const key = name.toLowerCase();
+    const vacancies = limitOf.get(key) ?? null;
+    const seatsLeft = vacancies == null ? null : Math.max(0, vacancies - (takenOf.get(key) ?? 0));
+    return { name, vacancies, seatsLeft, full: seatsLeft === 0, holders: holdersOf.get(key) ?? [] };
   });
 }
 
