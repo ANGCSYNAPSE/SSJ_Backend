@@ -10,7 +10,7 @@ import {
   TEAMS,
   TEAM_NAMES,
   apply,
-  availableDesignations,
+  designationSeats,
   balanceOf,
   createBody,
   decide,
@@ -197,10 +197,17 @@ teamsRouter.get(
   }),
 );
 
+// every designation of the place, full ones too, each with how many places are left and who holds it now (with their card
+// details, as on the team page: the phone number only to someone signed in, of those who chose to show it)
 teamsRouter.get(
   "/bodies/:id/designations",
+  attachUserIfPresent,
   run(async (req, res) => {
-    const rows = await availableDesignations(needId(req.params.id));
+    const rows = await designationSeats(needId(req.params.id));
+    const details = await personDetails(
+      rows.flatMap((d) => d.holders.map((h) => h.id)),
+      { withPhone: Boolean(req.user) },
+    ).catch(() => new Map());
     sendSuccess(res, {
       data: rows.map((d) => ({
         id: d.id,
@@ -208,6 +215,9 @@ teamsRouter.get(
         fee: d.fee,
         requiresApproval: d.requiresApproval,
         seatsLeft: d.seatsLeft,
+        vacancies: d.vacancies ?? null,
+        full: d.full,
+        holders: d.holders.map((h) => ({ ...h, person: details.get(h.id) ?? null })),
         responsibilities: d.responsibilities ?? null,
         benefits: d.benefits ?? [],
         eligiblePlans: d.eligiblePlans ?? [],

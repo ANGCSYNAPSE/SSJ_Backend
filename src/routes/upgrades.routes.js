@@ -16,7 +16,8 @@ import {
   upgradeRequestSchema,
   upgradeVerifySchema,
 } from "../validators/upgrades.validator.js";
-import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevels, recordOffline, request, saveLevels, skipPayment, verify } from "../services/upgrades.service.js";
+import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevels, recordOffline, request, saveLevels, seatsFor, skipPayment, verify } from "../services/upgrades.service.js";
+import { personDetails } from "../services/places.service.js";
 
 /**
  * @openapi
@@ -34,6 +35,11 @@ import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevel
  *     tags: [Upgrades]
  *     summary: Ask to serve at a place as a designation
  *     description: "{ level, area?, designation, otherDesignation?, note?, application?: { occupation, organisation?, experience?, about, why } }. otherDesignation goes with designation Other. Nothing is paid yet: the team approves it and sets the fee."
+ *     security: [{ bearerAuth: [] }]
+ * /api/v1/me/upgrades/seats:
+ *   get:
+ *     tags: [Upgrades]
+ *     summary: "The posts at a place (?level=&area=), each with its places left, whether it is full and who holds it (with their card details)"
  *     security: [{ bearerAuth: [] }]
  * /api/v1/me/upgrades/{id}/pay:
  *   post:
@@ -83,6 +89,21 @@ meUpgradesRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     sendSuccess(res, { data: await myUpgrades(req.user.id) });
+  }),
+);
+
+meUpgradesRouter.get(
+  "/seats",
+  asyncHandler(async (req, res) => {
+    const level = typeof req.query.level === "string" ? req.query.level.slice(0, 40) : "";
+    const area = typeof req.query.area === "string" ? req.query.area.slice(0, 160) : "";
+    const rows = await seatsFor(level, area);
+    // the holders' card details, as on the team page (the phone number only of those who chose to show it)
+    const details = await personDetails(
+      rows.flatMap((d) => d.holders.map((h) => h.id)),
+      { withPhone: true },
+    ).catch(() => new Map());
+    sendSuccess(res, { data: rows.map((d) => ({ ...d, holders: d.holders.map((h) => ({ ...h, person: details.get(h.id) ?? null })) })) });
   }),
 );
 

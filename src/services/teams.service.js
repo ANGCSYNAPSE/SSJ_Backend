@@ -283,10 +283,11 @@ export async function deleteDesignation(id, adminId) {
 }
 
 /**
- * The designations someone may apply for in a body: on, meant for its team and kind of body, with a place left. Never a
+ * Every designation of a body's team and kind, with its places: how many it has (`vacancies`, null = no limit), how many are
+ * taken (held or asked for), whether it is full, and who holds it now (approved only: name and photo, a few at most). Never a
  * list written into the website.
  */
-export async function availableDesignations(bodyId) {
+export async function designationSeats(bodyId) {
   const body = await findBody(bodyId);
   if (!body || !body.isActive) throw ApiError.notFound("This body was not found.");
   const rows = await sql(
@@ -296,10 +297,28 @@ export async function availableDesignations(bodyId) {
       ORDER BY d.rank, d.name`,
     [body.id, body.team, body.type, LIVE],
   );
-  return rows
-    .map(entity)
-    .map((d) => ({ ...d, seatsLeft: d.vacancies == null ? null : Math.max(0, d.vacancies - d.taken) }))
-    .filter((d) => d.seatsLeft === null || d.seatsLeft > 0);
+  const holders = await sql(
+    `SELECT a.designation_id, u.id, u.full_name, u.avatar_url
+       FROM team_appointments a JOIN users u ON u.id = a.user_id AND u.deleted_at IS NULL
+      WHERE a.body_id = $1 AND a.status = 'approved'
+      ORDER BY a.created_at`,
+    [body.id],
+  );
+  const byDesignation = new Map();
+  for (const h of holders) {
+    const list = byDesignation.get(h.designation_id) ?? [];
+    if (list.length < 12) list.push({ id: h.id, name: h.full_name, photoUrl: h.avatar_url ?? null });
+    byDesignation.set(h.designation_id, list);
+  }
+  return rows.map(entity).map((d) => {
+    const seatsLeft = d.vacancies == null ? null : Math.max(0, d.vacancies - d.taken);
+    return { ...d, seatsLeft, full: seatsLeft === 0, holders: byDesignation.get(d.id) ?? [] };
+  });
+}
+
+/** The designations someone may apply for in a body: those of {@link designationSeats} with a place left. */
+export async function availableDesignations(bodyId) {
+  return (await designationSeats(bodyId)).filter((d) => !d.full);
 }
 
 /* ───────── What someone owes ───────── */

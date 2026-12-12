@@ -243,6 +243,46 @@ export async function termOf(userId) {
 }
 
 /**
+ * The team body a request's place stands for (the same one {@link placeInTeam} appoints them in), or null when the team has
+ * no such place yet (then no one holds a post there). Nothing is added.
+ */
+async function bodyForPlace(levelKey, area) {
+  const team = teamOf(levelKey);
+  const [root] = await sql(`SELECT id FROM org_bodies WHERE team = $1 AND parent_id IS NULL`, [team]);
+  if (!root) return null;
+  let parent = root.id;
+  for (const name of placesIn(area).slice(0, 5)) {
+    const [body] = await sql(`SELECT id FROM org_bodies WHERE parent_id = $1 AND team = $3 AND lower(name) = lower($2)`, [parent, name, team]);
+    if (!body) return null;
+    parent = body.id;
+  }
+  return parent;
+}
+
+/**
+ * The posts at a place for a level, as the application form offers them, each with how many may hold it there (`vacancies`,
+ * null = no limit), how many places are left, whether it is full, and who holds it now. A full post cannot be asked for.
+ */
+export async function seatsFor(levelKey, area) {
+  const levels = await readLevels();
+  const level = levelOf(levels, levelKey);
+  if (!level) throw ApiError.badRequest("Choose a team.");
+  const names = (await designationsByLevel([level]))[level.key];
+  const bodyId = await bodyForPlace(level.key, area).catch(() => null);
+  // the teams module needs this one (for the posts made from upgrades), so it is loaded only when asked
+  const { designationSeats } = await import("./teams.service.js");
+  const seats = bodyId ? await designationSeats(bodyId).catch(() => []) : [];
+  const byName = new Map(seats.map((d) => [d.name.toLowerCase(), d]));
+  const limits = bodyId ? new Map() : new Map((await sql(`SELECT name, vacancies FROM designations WHERE is_active`).catch(() => [])).map((d) => [d.name.toLowerCase(), d.vacancies]));
+  return names.map((name) => {
+    const d = byName.get(name.toLowerCase());
+    if (d) return { name, vacancies: d.vacancies ?? null, seatsLeft: d.seatsLeft, full: d.full, holders: d.holders };
+    const vacancies = limits.get(name.toLowerCase()) ?? null;
+    return { name, vacancies, seatsLeft: vacancies, full: vacancies === 0, holders: [] };
+  });
+}
+
+/**
  * A member asks to serve at a place, as a designation. Nothing is paid yet: the team looks at it first and sets the fee.
  * The price and credit are kept as the team's suggestion (the level's price, less what their current level cost when this
  * is a bigger level than the one they hold).
@@ -256,6 +296,13 @@ export async function request(user, { level: key, area, designation: asked, othe
   if (!other && !(await designationsByLevel([level]))[level.key].includes(asked)) throw ApiError.badRequest("Choose a designation.");
   if (other && !otherDesignation) throw ApiError.badRequest("Write the designation you would like.");
   if (placesIn(area).length < (PLACES_NEEDED[level.key] ?? 0)) throw ApiError.badRequest("Choose the complete place where you will serve.");
+  if (!other) {
+    const seat = (await seatsFor(level.key, area)).find((d) => d.name === asked);
+    if (seat?.full) {
+      const who = seat.holders.map((h) => h.name).slice(0, 3).join(", ");
+      throw ApiError.conflict(`${asked} is already filled here${who ? ` (${who})` : ""}. Please choose another designation.`);
+    }
+  }
   if ((other || application) && !(await canKeepApplications())) throw ApiError.badRequest("The application form is being updated. Please try again a little later.");
   const designation = other ? otherDesignation : asked;
   const term = await termOf(user.id);
