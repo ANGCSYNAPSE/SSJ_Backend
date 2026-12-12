@@ -75,7 +75,15 @@ adminRolesRouter.get(
   "/",
   guarded(async (req, res) => {
     const me = req.adminAccess ?? (await accessOf(req.user.id));
-    const [roles, admins] = await Promise.all([
+    const [accountRoles, roles, admins] = await Promise.all([
+      // the roles an account can have (devotee, admin), and how many people have each; none before migration 080
+      sql(
+        `SELECT r.key, r.name, r.name_hi, r.description, r.is_default, (SELECT COUNT(*)::int FROM users u WHERE u.role = r.key AND u.deleted_at IS NULL) AS people
+           FROM roles r ORDER BY r.sort_order, r.name`,
+      ).catch((error) => {
+        if (missingSchema(error) || error?.code === "42883") return [];
+        throw error;
+      }),
       sql(`SELECT r.*, (SELECT COUNT(*)::int FROM users u WHERE u.admin_role_id = r.id AND u.deleted_at IS NULL) AS holders FROM admin_roles r ORDER BY r.name`).catch((error) => {
         if (missingSchema(error)) return [];
         throw error;
@@ -87,7 +95,7 @@ adminRolesRouter.get(
         return sql(`SELECT id, full_name, email, mobile, NULL::uuid AS admin_role_id FROM users WHERE role = 'admin' AND deleted_at IS NULL ORDER BY full_name`);
       }),
     ]);
-    sendSuccess(res, { data: { roles: roles.map(rowToEntity), admins: admins.map(rowToEntity), permissions: PERMISSIONS, me } });
+    sendSuccess(res, { data: { accountRoles: accountRoles.map(rowToEntity), roles: roles.map(rowToEntity), admins: admins.map(rowToEntity), permissions: PERMISSIONS, me } });
   }),
 );
 

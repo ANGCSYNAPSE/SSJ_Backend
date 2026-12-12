@@ -9,7 +9,7 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { isVolunteerOnly } from "../services/access.service.js";
-import { MAIN_MEMBER_ID, mainAccountIdNow, ranksOf } from "../services/referrals.service.js";
+import { MAIN_DEVOTEE_ID, mainAccountIdNow, ranksOf } from "../services/referrals.service.js";
 
 /**
  * A membership card and shareable digital card: membership number, name, photo, city and what the person is on Shyam Jagat Foundation,
@@ -37,11 +37,10 @@ async function membershipOf(userId) {
 }
 
 /** What a card says the person is: only what the team has approved, or what they have paid for. */
-async function kindsOf(userId, isMember) {
-  const [registrations, volunteer, paid, posts] = await Promise.all([
+async function kindsOf(userId) {
+  const [registrations, volunteer, posts] = await Promise.all([
     sql(`SELECT DISTINCT type::text AS type FROM all_registrations WHERE user_id = $1 AND status = 'approved'`, [userId]),
     sql(`SELECT 1 FROM volunteers WHERE user_id = $1 AND status = 'approved'`, [userId]),
-    sql(`SELECT 1 FROM registration_payments WHERE user_id = $1 AND status = 'paid' LIMIT 1`, [userId]),
     // their approved posts in the teams ("President, Shimla"), the most senior first
     sql(
       `SELECT d.name AS designation, b.name AS body FROM team_appointments a JOIN designations d ON d.id = a.designation_id JOIN org_bodies b ON b.id = a.body_id
@@ -50,10 +49,10 @@ async function kindsOf(userId, isMember) {
     ).catch(() => []),
   ]);
   const kinds = posts.map((p) => (p.designation === "Member" ? `Member, ${p.body}` : `${p.designation}, ${p.body}`));
-  if (isMember || paid.length > 0) kinds.push("Member");
   if (volunteer.length > 0) kinds.push("Volunteer");
   for (const r of registrations) kinds.push(CATEGORY_LABELS[r.type] ?? r.type);
-  return kinds.length ? kinds : ["Devotee"];
+  // everyone is a Devotee, so it is not written on the card: only what they are besides
+  return kinds;
 }
 
 /** The listings of this person that the team has approved, with the few details a card may show about each. */
@@ -82,7 +81,7 @@ const membershipId = (row) =>
 /** `own` is the owner looking at their own card, which carries all of their details. */
 async function publicCard(row, { own = false } = {}) {
   const [kinds, listings, volunteers, membership, volunteerOnly, ranks, mainId] = await Promise.all([
-    kindsOf(row.id, row.is_member),
+    kindsOf(row.id),
     sql(LISTINGS, [row.id]),
     sql(`SELECT city, state, interests FROM volunteers WHERE user_id = $1 AND status = 'approved'`, [row.id]),
     membershipOf(row.id),
@@ -99,7 +98,7 @@ async function publicCard(row, { own = false } = {}) {
   return {
     code: row.card_code,
     // the main account heads the foundation: number one
-    memberId: mainId === row.id ? MAIN_MEMBER_ID : membershipId(row),
+    devoteeId: mainId === row.id ? MAIN_DEVOTEE_ID : membershipId(row),
     name: row.full_name,
     photoUrl: row.avatar_url ?? listings.find((l) => !l.name && l.photo)?.photo ?? null,
     location,
@@ -108,7 +107,7 @@ async function publicCard(row, { own = false } = {}) {
     bio: row.bio ?? null,
     links: row.social_links ?? {},
     verified: Boolean(row.is_verified),
-    memberSince: row.created_at,
+    devoteeSince: row.created_at,
     membership,
     kinds,
     listings: listings.map((l) => ({ type: l.type, id: l.id, label: CATEGORY_LABELS[l.type], name: l.name, detail: l.detail ?? null, city: place(l.city, l.state) })),

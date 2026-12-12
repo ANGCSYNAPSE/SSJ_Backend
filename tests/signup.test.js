@@ -230,14 +230,14 @@ describe("step 2 (details) and the payment are required, in order", () => {
 
   it("payment cannot start before the details are saved", async () => {
     const { pendingId } = await startAndVerify(TAG);
-    const order = await api("/auth/signup/pay/order", { body: { pendingId, amount: 501 } });
+    const order = await api("/auth/signup/pay/order", { body: { pendingId, amount: 1100 } });
     assert.equal(order.status, 400);
     assert.match(order.body.message, /finish your details/i);
   });
 
   it("payment cannot start before the email is verified", async () => {
     const { body } = await startSignup(makeIdentity(TAG));
-    const order = await api("/auth/signup/pay/order", { body: { pendingId: body.data.pendingId, amount: 501 } });
+    const order = await api("/auth/signup/pay/order", { body: { pendingId: body.data.pendingId, amount: 1100 } });
     assert.equal(order.status, 400);
     assert.match(order.body.message, /verify your email/i);
   });
@@ -259,13 +259,13 @@ describe("step 2 (details) and the payment are required, in order", () => {
     assert.equal(good.body.data.category, "musician");
   });
 
-  it("the amount must be a whole number between ₹501 and ₹1100", async () => {
+  it("the amount must be the whole ₹1100", async () => {
     const { pendingId } = await readyToPay(TAG);
     assert.equal((await api("/auth/signup/pay/order", { body: { pendingId, amount: 500 } })).status, 400);
     assert.equal((await api("/auth/signup/pay/order", { body: { pendingId, amount: 1101 } })).status, 400);
     assert.equal((await api("/auth/signup/pay/order", { body: { pendingId, amount: 600.5 } })).status, 400);
     assert.equal((await api("/auth/signup/pay/order", { body: { pendingId, amount: "abc" } })).status, 400);
-    assert.equal((await api("/auth/signup/pay/order", { body: { pendingId, amount: 501 } })).status, 201);
+    assert.equal((await api("/auth/signup/pay/order", { body: { pendingId, amount: 1100 } })).status, 201);
   });
 
   it("the account cannot be completed without a payment", async () => {
@@ -278,7 +278,7 @@ describe("step 2 (details) and the payment are required, in order", () => {
 
   it("a payment with a wrong signature creates nothing", async () => {
     const { pendingId, who } = await readyToPay(TAG);
-    const order = await api("/auth/signup/pay/order", { body: { pendingId, amount: 501 } });
+    const order = await api("/auth/signup/pay/order", { body: { pendingId, amount: 1100 } });
     const res = await api("/auth/signup/pay/verify", {
       body: { pendingId, razorpay_order_id: order.body.data.orderId, razorpay_payment_id: "pay_x", razorpay_signature: "00" },
     });
@@ -291,7 +291,7 @@ describe("step 2 (details) and the payment are required, in order", () => {
   it("someone else's order cannot be used to finish this signup", async () => {
     const a = await readyToPay(TAG);
     const b = await readyToPay(TAG);
-    const orderOfA = await api("/auth/signup/pay/order", { body: { pendingId: a.pendingId, amount: 501 } });
+    const orderOfA = await api("/auth/signup/pay/order", { body: { pendingId: a.pendingId, amount: 1100 } });
     const res = await api("/auth/signup/pay/verify", {
       body: {
         pendingId: b.pendingId,
@@ -306,11 +306,11 @@ describe("step 2 (details) and the payment are required, in order", () => {
 });
 
 describe("the account is created only when the payment succeeds", () => {
-  it("a ₹501 payment creates the account, signs the person in, and stores a hashed refresh token", async () => {
+  it("the ₹1100 fee creates the account, signs the person in, and stores a hashed refresh token", async () => {
     const { who, pendingId } = await readyToPay(TAG);
     assert.equal(await userCount(who.email), 0);
 
-    const paid = await payPending(pendingId, 501);
+    const paid = await payPending(pendingId, 1100);
     assert.equal(paid.done.status, 201);
     const { user, accessToken } = paid.done.body.data;
     assert.equal(user.email, who.email);
@@ -318,7 +318,7 @@ describe("the account is created only when the payment succeeds", () => {
     assert.equal(user.mobileVerified, false);
     assert.equal(user.isVerified, false, "an admin has not checked the account yet");
     assert.equal(user.location, "Jaipur, Rajasthan");
-    assert.equal(user.registrationFee, "partial");
+    assert.equal(user.registrationFee, "paid");
     assert.ok(accessToken);
 
     // tokens: the access token works, the refresh token is in a cookie and (hashed) in its own table
@@ -329,7 +329,7 @@ describe("the account is created only when the payment succeeds", () => {
     assert.ok(stored, "the refresh token must be stored");
     assert.notEqual(stored.token_hash, cookieToken, "the token itself must not be stored");
     assert.equal(stored.revoked_at, null);
-    assert.equal((await api("/payments/me", { token: accessToken })).body.data.fee.paid, 501);
+    assert.equal((await api("/payments/me", { token: accessToken })).body.data.fee.paid, 1100);
 
     // bookkeeping: the payment moved to the account, the pending signup is closed, the welcome mail went out
     const [payment] = await sql(`SELECT user_id FROM registration_payments WHERE razorpay_order_id = $1`, [paid.orderId]);
@@ -354,7 +354,7 @@ describe("the account is created only when the payment succeeds", () => {
   it("an artist signup creates the artist registration with the account", async () => {
     const { pendingId } = await startAndVerify(TAG, { category: "musician", profile: {} });
     await api("/auth/signup/profile", { body: { pendingId, profile: { primarySpecialty: "Tabla", city: "Jaipur", state: "Rajasthan" } } });
-    const paid = await payPending(pendingId, 501);
+    const paid = await payPending(pendingId, 1100);
     assert.equal(paid.done.status, 201);
     const { user } = paid.done.body.data;
     assert.deepEqual(user.profiles.map((p) => p.category), ["musician"]);
@@ -364,7 +364,7 @@ describe("the account is created only when the payment succeeds", () => {
 
   it("a payment made but not finished (page lost) can still create the account afterwards", async () => {
     const { pendingId, who } = await readyToPay(TAG);
-    const order = await api("/auth/signup/pay/order", { body: { pendingId, amount: 501 } });
+    const order = await api("/auth/signup/pay/order", { body: { pendingId, amount: 1100 } });
     // the webhook (or the verify call) marked it paid, but the browser never reached /pay/verify
     await sql(`UPDATE registration_payments SET status = 'paid', paid_at = NOW() WHERE razorpay_order_id = $1`, [order.body.data.orderId]);
     const res = await api("/auth/signup/complete", { body: { pendingId } });
@@ -374,14 +374,14 @@ describe("the account is created only when the payment succeeds", () => {
 
   it("a second attempt to finish the same signup says the account exists", async () => {
     const { pendingId } = await readyToPay(TAG);
-    await payPending(pendingId, 501);
+    await payPending(pendingId, 1100);
     const again = await api("/auth/signup/complete", { body: { pendingId } });
     assert.equal(again.status, 409);
   });
 
   it("after the account exists, signing up with that email is refused without sending mail", async () => {
     const { who, pendingId } = await readyToPay(TAG);
-    await payPending(pendingId, 501);
+    await payPending(pendingId, 1100);
     const before = mailCountTo(who.email, "verification code");
     const res = await startSignup(who);
     assert.equal(res.status, 409);
@@ -440,7 +440,7 @@ describe("coming back later: signing in resumes the unfinished signup", () => {
     // and they can carry on from there: details -> pay -> account
     const saved = await api("/auth/signup/profile", { body: { pendingId, profile: { city: "Pune", state: "Maharashtra" } } });
     assert.equal(saved.body.data.stage, "pay");
-    const paid = await payPending(pendingId, 501);
+    const paid = await payPending(pendingId, 1100);
     assert.equal(paid.done.status, 201);
   });
 
@@ -449,7 +449,7 @@ describe("coming back later: signing in resumes the unfinished signup", () => {
     const res = await login(who);
     assert.equal(res.body.data.resume.stage, "pay");
     assert.equal(res.body.data.resume.details.city, "Jaipur");
-    assert.equal(res.body.data.resume.fee.minimum, 501);
+    assert.equal(res.body.data.resume.fee.minimum, 1100);
   });
 
   it("the resume state can be re-read by its id (a page reload)", async () => {

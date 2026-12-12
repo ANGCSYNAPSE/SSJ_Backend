@@ -395,10 +395,10 @@ registrationWebhookRouter.post(
  * /api/v1/admin/payments/summary:
  *   get:
  *     tags: [Payments]
- *     summary: "Registration fee totals - collected, members fully paid / part paid / unpaid, outstanding balance (admin)"
+ *     summary: "Registration fee totals - collected, devotees fully paid / part paid / unpaid, outstanding balance (admin)"
  *     security: [{ bearerAuth: [] }]
  *     responses:
- *       200: { description: "{ fee, collected: { amount, payments, today }, members: { total, fullyPaid, partial, unpaid }, outstanding: { amount, failedAttempts, abandonedCheckouts }, collectionRate }" }
+ *       200: { description: "{ fee, collected: { amount, payments, today }, devotees: { total, fullyPaid, partial, unpaid }, outstanding: { amount, failedAttempts, abandonedCheckouts }, collectionRate }" }
  * /api/v1/admin/payments:
  *   get:
  *     tags: [Payments]
@@ -528,13 +528,13 @@ adminPaymentsRouter.post(
     if (amount > left) throw ApiError.badRequest(`At most ₹${left.toLocaleString("en-IN")} can still be refunded on this payment.`);
 
     const { refundId, status, isMock, cash } = await refundOnePayment(row, amount, req.validated.reason, req.user.id);
-    const pointsNote = cash < amount ? ` ₹${cash.toLocaleString("en-IN")} goes back as money and the points used for the rest go back to the member's wallet.` : "";
+    const pointsNote = cash < amount ? ` ₹${cash.toLocaleString("en-IN")} goes back as money and the points used for the rest go back to the devotee's wallet.` : "";
 
     const updated = await RegistrationPaymentModel.findById(row.id);
     const fee = await feeStatusFor(row.userId);
     sendSuccess(res, {
       message: isMock
-        ? `Refund of ₹${amount.toLocaleString("en-IN")} recorded. This was a test payment from the old dummy checkout, so nothing was sent to Razorpay; the member was notified.`
+        ? `Refund of ₹${amount.toLocaleString("en-IN")} recorded. This was a test payment from the old dummy checkout, so nothing was sent to Razorpay; the devotee was notified.`
         : (row.source === "razorpay" ? `Refund of ₹${amount.toLocaleString("en-IN")} started. The customer receives it in 5 to 7 working days.` : `Refund of ₹${amount.toLocaleString("en-IN")} recorded.`) + pointsNote,
       data: {
         payment: money(updated),
@@ -687,7 +687,7 @@ adminPaymentsRouter.post(
  *   put:
  *     tags: [Payments]
  *     summary: Change the registration fee (admin). Takes effect straight away.
- *     description: "Send { total, minimum } in whole rupees. People who have already paid keep what they paid; a lower total can make part-paid members fully paid."
+ *     description: "Send { total, minimum } in whole rupees. People who have already paid keep what they paid; a lower total can make part-paid devotees fully paid."
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       200: { description: The new fee }

@@ -1,12 +1,12 @@
 import multer from "multer";
 import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
+import { realTypeOf } from "../utils/fileType.js";
 
 const ALLOWED_MIME = new Set([
   "image/jpeg",
   "image/png",
   "image/webp",
-  "image/svg+xml",
   "image/gif",
   "application/pdf",
   // Registration forms: portfolio media and supporting documents.
@@ -46,3 +46,20 @@ export const upload = multer({
     return cb(null, true);
   },
 });
+
+/**
+ * After the upload: looks at the file itself, as the type that came with it is only what the sender says it is. The file goes
+ * on under the type found (a PNG named .jpg is fine), and anything that is not one of the types allowed here is refused.
+ * `allowed`: the types this place takes.
+ */
+export const checkFile =
+  (allowed = ALLOWED_MIME, message = "This file could not be accepted. Please choose a photo (JPG, PNG, WebP, GIF), a PDF, a Word file, or an MP3 or MP4.") =>
+  (req, _res, next) => {
+    if (!req.file) return next();
+    const real = realTypeOf(req.file.buffer, req.file.mimetype);
+    if (!real || !allowed.has(real)) return next(ApiError.badRequest(message));
+    req.file.mimetype = real;
+    return next();
+  };
+
+export const checkPhoto = checkFile(new Set(["image/jpeg", "image/png", "image/webp"]), "Please choose a JPG, PNG or WebP picture.");

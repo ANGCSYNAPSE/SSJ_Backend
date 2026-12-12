@@ -83,6 +83,10 @@ export const loginSchema = z.object({
   remember: z.boolean().optional().default(true),
 });
 
+/** The second step of an admin's sign-in. */
+export const loginCodeAgainSchema = z.object({ challenge: z.string().uuid() }).strict();
+export const loginCodeSchema = z.object({ challenge: z.string().uuid(), code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code.") }).strict();
+
 export const forgotPasswordSchema = z.object({ email });
 
 /** The 6-digit code emailed by forgot-password. */

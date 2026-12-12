@@ -1,4 +1,5 @@
 import { ApiError } from "../utils/ApiError.js";
+import { ROLES } from "../config/roles.js";
 import { verifyAccessToken } from "../utils/tokens.js";
 import { activeAccount, issuedTooEarly } from "./accountStatus.js";
 
@@ -67,4 +68,4 @@ export const requireRole =
   };
 
 /** Spread onto a route (`...requireAdmin`) to require an authenticated admin. */
-export const requireAdmin = [requireAuth, requireRole("admin")];
+export const requireAdmin = [requireAuth, requireRole(ROLES.ADMIN)];

@@ -6,6 +6,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
+import { forgetAccount } from "../middleware/accountStatus.js";
 import { validate } from "../middleware/validate.js";
 import { authLimiter } from "../middleware/rateLimiter.js";
 import bcrypt from "bcryptjs";
@@ -13,7 +14,7 @@ import { env } from "../config/env.js";
 import { RefreshTokens } from "../models/refreshToken.model.js";
 import { sendSecurityNoticeEmail } from "../services/mail.service.js";
 import { emailField, mobileField, passwordField } from "../validators/auth.validator.js";
-import { setRefreshCookie } from "../utils/tokens.js";
+import { setRefreshCookie, signAccessToken } from "../utils/tokens.js";
 import { UserModel } from "../models/user.model.js";
 import { NotificationModel } from "../models/notification.model.js";
 import { findProfileByUser, listProfilesForUser } from "../models/profile.model.js";
@@ -23,6 +24,10 @@ import { REQUIRED_FIELDS } from "../validators/profiles.validator.js";
 import { cleanLinks, socialLinksSchema } from "../validators/socialLinks.js";
 import { donationsOfUser, sevaReceiptNo } from "../services/seva.service.js";
 import { isVolunteerOnly } from "../services/access.service.js";
+import { standingOfOne } from "../services/standing.service.js";
+import { clearTries, takeTry } from "../services/signInTries.service.js";
+import { checkCode, sendCode, setTwoStep } from "../services/twoStep.service.js";
+import { smsAvailable } from "../services/sms.service.js";
 import { mainAccountIdNow } from "../services/referrals.service.js";
 
 /** The signed-in user's own account page. Mounted at /api/v1/me. */
@@ -173,7 +178,8 @@ meRouter.get(
       { key: "avatarUrl", filled: Boolean(user.avatarUrl) },
       { key: "location", filled: Boolean(user.location) },
       ...(user.address !== undefined ? [{ key: "address", filled: Boolean(user.address) }] : []),
-      { key: "mobileVerified", filled: Boolean(user.mobileVerified) },
+      // asked for only while a code can be texted (or the number is verified already)
+      ...(user.mobileVerified || smsAvailable() ? [{ key: "mobileVerified", filled: Boolean(user.mobileVerified) }] : []),
       ...(user.personal
         ? [
             { key: "dateOfBirth", filled: Boolean(user.personal.dateOfBirth) },
@@ -188,7 +194,7 @@ meRouter.get(
 
     const registrationFee = await feeStatusFor(user.id);
     const volunteer = toVolunteer(await VolunteerModel.findByUser(user.id));
-    const [unread, sevas, volunteerOnly, mainId] = await Promise.all([NotificationModel.listUnread(user.id, 5), donationsOfUser(user), isVolunteerOnly(user.id), mainAccountIdNow()]);
+    const [unread, sevas, volunteerOnly, mainId, standing] = await Promise.all([NotificationModel.listUnread(user.id, 5), donationsOfUser(user), isVolunteerOnly(user.id), mainAccountIdNow(), standingOfOne(user.id)]);
     const total = sevas.reduce((sum, d) => sum + Number(d.amountInRupees), 0);
 
     // What the person gave in each of the last six months (zero where nothing), for the chart on their profile.
@@ -208,6 +214,11 @@ meRouter.get(
     sendSuccess(res, {
       data: {
         account: user,
+        // Devotee: the registration fee is paid. Posts, art and volunteering are tags.
+        isDevotee: standing.isDevotee,
+        tags: standing.tags,
+        // whether the phone can be verified just now (texting codes is set up)
+        phoneVerification: smsAvailable(),
         // "volunteer": a free volunteer account that has done nothing else yet, shown a short profile. "full": everyone else.
         access: volunteerOnly ? "volunteer" : "full",
         // the foundation's own account at the top of the referral tree (only it is ever told so)
@@ -383,11 +394,13 @@ const passwordChangeSchema = z
 
 /** The signed-in person's password must match before anything sensitive changes. */
 async function requireCurrentPassword(userId, email, currentPassword) {
+  await takeTry(`user:${userId}`);
   const record = await UserModel.findByEmailWithPassword(email);
   const ok = Boolean(currentPassword) && record && record.id === userId && (await bcrypt.compare(currentPassword, record.passwordHash));
   if (!ok) {
     throw ApiError.badRequest("Your current password is not right.", [{ field: "currentPassword", message: "Your current password is not right." }]);
   }
+  await clearTries(`user:${userId}`);
   return record;
 }
 
@@ -415,7 +428,7 @@ async function requireCurrentPassword(userId, email, currentPassword) {
  *   post:
  *     tags: [Me]
  *     summary: Change your password
- *     description: "Needs the current password. Every other signed-in session of the account is ended; this device stays signed in."
+ *     description: "Needs the current password. Every other signed-in session of the account is ended; this device stays signed in with the accessToken in the answer, which replaces the one it had."
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       200: { description: Password changed }
@@ -505,13 +518,75 @@ meRouter.post(
     }
 
     await UserModel.setPassword(user.id, await bcrypt.hash(newPassword, env.bcryptRounds));
-    // Every session signed in with the old password ends; this device gets a fresh one so the person stays in.
+    // Every session signed in with the old password ends, on every device, and its access token stops working at once. This
+    // device gets a new refresh token (cookie) and a new access token, so the person stays signed in here.
     await RefreshTokens.revokeAllForUser(user.id);
+    forgetAccount(user.id);
     setRefreshCookie(res, await RefreshTokens.issue(user, { remember: true, ip: req.ip, userAgent: req.headers["user-agent"] }));
 
     sendSecurityNoticeEmail({ to: user.email, fullName: user.fullName, what: "password" }).catch((error) =>
       console.error("[mail] security notice failed:", error.message),
     );
-    sendSuccess(res, { message: "Password changed." });
+    sendSuccess(res, { message: "Password changed.", data: { accessToken: signAccessToken(user) } });
+  }),
+);
+
+/**
+ * @openapi
+ * /api/v1/me/two-step/{step}:
+ *   post:
+ *     tags: [Account]
+ *     summary: Switch an admin's two-step sign-in on or off
+ *     description: "start: emails a code, answers { challenge, email, minutes, resendAfterSeconds }. confirm: { challenge, code } switches it on. off: { currentPassword } switches it off. Admin accounts only."
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: step, required: true, schema: { type: string, enum: [start, confirm, off] } }
+ *     responses:
+ *       200: { description: Done }
+ *       400: { description: Wrong code or password }
+ */
+async function adminSelf(req) {
+  const user = await UserModel.findById(req.user.id);
+  if (user?.role !== "admin") throw ApiError.forbidden("Two-step sign-in is for admin accounts.");
+  return user;
+}
+const twoStepNotice = (user, detail) =>
+  sendSecurityNoticeEmail({ to: user.email, fullName: user.fullName, what: "two-step sign-in", detail }).catch((error) => console.error("[mail] security notice failed:", error.message));
+
+meRouter.post(
+  "/two-step/start",
+  requireAuth,
+  authLimiter,
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, { message: "We have emailed you a 6-digit code.", data: await sendCode(await adminSelf(req), { purpose: "turn_on" }) });
+  }),
+);
+
+meRouter.post(
+  "/two-step/confirm",
+  requireAuth,
+  authLimiter,
+  validate(z.object({ challenge: z.string().uuid(), code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code.") }).strict()),
+  asyncHandler(async (req, res) => {
+    const user = await adminSelf(req);
+    const { userId } = await checkCode({ ...req.validated, purpose: "turn_on" });
+    if (userId !== user.id) throw ApiError.badRequest("That code is not right or has expired. Please check it, or ask for a new one.");
+    await setTwoStep(user.id, true);
+    twoStepNotice(user, "it is now on");
+    sendSuccess(res, { message: "Two-step sign-in is on.", data: { twoStep: true } });
+  }),
+);
+
+meRouter.post(
+  "/two-step/off",
+  requireAuth,
+  authLimiter,
+  validate(z.object({ currentPassword: z.string().min(1, "Enter your current password.") }).strict()),
+  asyncHandler(async (req, res) => {
+    const user = await adminSelf(req);
+    await requireCurrentPassword(user.id, user.email, req.validated.currentPassword);
+    await setTwoStep(user.id, false);
+    twoStepNotice(user, "it is now off");
+    sendSuccess(res, { message: "Two-step sign-in is off.", data: { twoStep: false } });
   }),
 );

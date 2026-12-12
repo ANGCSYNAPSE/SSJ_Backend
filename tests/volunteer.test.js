@@ -188,7 +188,7 @@ describe("the admin's side", () => {
     const [item] = all.body.data.items;
     assert.equal(item.email, who.email);
     assert.equal(item.status, "pending");
-    assert.equal(item.isMember, false);
+    assert.equal(item.hasPaid, false);
     assert.deepEqual(item.interests, ["Ambulance help"]);
     assert.equal(typeof all.body.data.counts.pending, "number");
 

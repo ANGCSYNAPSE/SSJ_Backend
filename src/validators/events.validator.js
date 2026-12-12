@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cleanHtml } from "../utils/cleanHtml.js";
 
 /** Optional text that an edit can also empty: left out = unchanged, blank = removed. */
 const text = (max) =>
@@ -16,7 +17,7 @@ const count = z.number().int().min(0).max(100_000);
  * Who is told when an event is published. Several may be chosen; `audienceUsers` adds people by name, and "team" adds the
  * team members `audienceTeam` describes (by team, designation and body).
  */
-export const AUDIENCES = ["all", "members", "volunteers", "artists", "team"];
+export const AUDIENCES = ["all", "paid_devotees", "volunteers", "artists", "team"];
 const audienceTeam = z
   .object({
     teams: z.array(z.enum(["management", "national", "international"])).max(3).default([]),
@@ -28,7 +29,7 @@ const audienceTeam = z
 
 const eventFields = {
   title: z.string().trim().min(1, "Give the event a title.").max(255),
-  description: z.string().trim().min(1, "Describe the event."),
+  description: z.string().trim().min(1, "Describe the event.").transform(cleanHtml),
   image: z.string().trim().max(1000).nullable().optional(),
   gallery: z.array(z.string().trim().min(1).max(1000)).max(30), // a full address, or a path the uploads service gave
   type: z.string().trim().min(1, "Choose a category.").max(100),
@@ -49,7 +50,7 @@ const eventFields = {
   volunteersNeeded: count,
   artistsNeeded: count,
   allowAttendees: z.boolean(),
-  audience: z.array(z.enum(AUDIENCES)).max(AUDIENCES.length),
+  audience: z.array(z.preprocess((v) => (v === "members" ? "paid_devotees" : v), z.enum(AUDIENCES))).max(AUDIENCES.length),
   audienceUsers: z.array(z.string().uuid()).max(5000),
   audienceTeam: audienceTeam.nullable().optional(),
   approvalMode: z.enum(["manual", "auto"]),

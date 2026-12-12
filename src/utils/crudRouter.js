@@ -41,7 +41,7 @@ export function buildCrudRouter({
   const router = Router();
 
   // Only an authenticated admin sees the unfiltered set; anonymous callers
-  // and any other signed-in role (member, artist, temple_admin) get the
+  // and any other signed-in role (a devotee) get the
   // same public subset.
   const isAdminCaller = (req) => req.user?.role === "admin";
 

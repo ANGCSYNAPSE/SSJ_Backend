@@ -104,7 +104,7 @@ export async function announce(eventId) {
   const artists = groups.has("all") || groups.has("artists") ? await ids({ mode: "segment", segment: { categories: ["artist", "dancer", "musician"] } }) : [];
   const everyone = new Set();
   if (groups.has("all")) (await ids({ mode: "all" })).forEach((id) => everyone.add(id));
-  if (groups.has("members")) (await sql(`SELECT id FROM users WHERE deleted_at IS NULL AND is_blocked = FALSE AND is_member = TRUE`)).forEach((r) => everyone.add(String(r.id)));
+  if (groups.has("paid_devotees") || groups.has("members")) (await sql(`SELECT id FROM users WHERE deleted_at IS NULL AND is_blocked = FALSE AND is_member = TRUE`)).forEach((r) => everyone.add(String(r.id)));
   if (groups.has("volunteers")) volunteers.forEach((id) => everyone.add(id));
   if (groups.has("artists")) artists.forEach((id) => everyone.add(id));
   (event.audienceUsers ?? []).forEach((id) => everyone.add(String(id)));
@@ -290,8 +290,8 @@ export async function decide(eventId, registrationIds, change, adminId) {
 /** Every registration of an event with what the team needs to decide: contact, place, skills or art. */
 export async function registrationsOf(eventId) {
   const rows = await sql(
-    `SELECT r.*, u.full_name, u.email, u.mobile, u.location, u.avatar_url, u.is_member,
-            to_jsonb(u) ->> 'member_no' AS member_no,
+    `SELECT r.*, u.full_name, u.email, u.mobile, u.location, u.avatar_url,
+            to_jsonb(u) ->> 'member_no' AS devotee_no,
             v.skills AS volunteer_skills, v.interests AS volunteer_interests, v.city AS volunteer_city, v.state AS volunteer_state, v.status AS volunteer_status,
             art.type AS artist_type, art.primary_specialty, art.experience
        FROM event_registrations r

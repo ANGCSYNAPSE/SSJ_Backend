@@ -1,4 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import bcrypt from "bcryptjs";
 import pg from "pg";
 
 /**
@@ -13,16 +15,15 @@ import pg from "pg";
  * existing account, and any password changed since, is never overwritten. An account the team deleted (it is in
  * deleted_users) stays deleted.
  *
- * Both accounts were copied from the live database. Passwords are stored only as bcrypt hashes, so each signs in with the
- * same password as there. To seed a different first admin, set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD (plain text; it is
- * hashed here) before running.
+ * No password is kept in this file. A seeded account gets a random one that nobody knows, so its owner chooses theirs with
+ * "Forgot password" (the code goes to the email above). To give the first admin a password you know, set SEED_ADMIN_EMAIL and
+ * SEED_ADMIN_PASSWORD (plain text; it is hashed here) before running.
  */
 const ADMIN = {
   id: "4d4aa3b5-f8d1-40f8-8715-181071a1c411",
   full_name: "Shyam Jagat Admin",
   email: "adminn@gmail.com",
   mobile: "9000000001",
-  password_hash: "$2a$12$1xerfc4DrOle0xsQD/r9aOTWSZ3t0W7Z/tGfCxrKRO4o6gNqQVHP6",
   role: "admin",
   is_member: false,
   location: "Gurugram",
@@ -50,8 +51,7 @@ const MAIN_ACCOUNT = {
   full_name: "Dr Puneet Aggarwal",
   email: "puneetgurugram@gmail.com",
   mobile: "9650188911",
-  password_hash: "$2a$12$GJOr6JhBoGdaWwjX456atO3SFuPyulENIgyeMghFWQJT3bEf5YPDm",
-  role: "member",
+  role: "devotee",
   is_member: true,
   location: null,
   avatar_url: null,
@@ -60,7 +60,7 @@ const MAIN_ACCOUNT = {
   bio: null,
   social_links: {},
   referral_code: "SJNHMTH6",
-  // Member number one. As the main account he is shown everywhere as membership ID SJ-0001 (MAIN_MEMBER_ID).
+  // Member number one. As the main account he is shown everywhere as membership ID SJ-0001 (MAIN_DEVOTEE_ID).
   member_no: "1",
   isMain: true,
 };
@@ -68,12 +68,14 @@ const MAIN_ACCOUNT = {
 async function accountsToSeed() {
   const email = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD;
-  if (!email && !password) return [ADMIN, MAIN_ACCOUNT];
-  if (!email || !password) throw new Error("Set both SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD, or neither.");
+  if (Boolean(email) !== Boolean(password)) throw new Error("Set both SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD, or neither.");
 
-  const { default: bcrypt } = await import("bcryptjs");
-  const hash = await bcrypt.hash(password, Number(process.env.BCRYPT_ROUNDS ?? 12));
-  return [{ ...ADMIN, email, password_hash: hash }, MAIN_ACCOUNT];
+  const hash = (text) => bcrypt.hash(text, Number(process.env.BCRYPT_ROUNDS ?? 12));
+  const unknown = () => hash(randomBytes(32).toString("hex"));
+  return [
+    { ...ADMIN, ...(email && { email }), password_hash: password ? await hash(password) : await unknown() },
+    { ...MAIN_ACCOUNT, password_hash: await unknown() },
+  ];
 }
 
 /** Makes `userId` the top of the referral tree, unless a main account is already chosen. */
@@ -104,7 +106,7 @@ export async function seedAccounts(client) {
          id, full_name, email, mobile, password_hash, role, is_member, is_verified, verified_at, is_blocked,
          location, avatar_url, card_code, card_enabled, bio, social_links, referral_code, member_no
        )
-       SELECT $1::uuid, $2::varchar, $3::varchar, $4::varchar, $5::text, $6::user_role, $7::boolean, TRUE, NOW(), FALSE,
+       SELECT $1::uuid, $2::varchar, $3::varchar, $4::varchar, $5::text, $6::varchar, $7::boolean, TRUE, NOW(), FALSE,
               $8, $9, $10, $11::boolean, $12, $13::jsonb, $14, $15
        WHERE NOT $16::boolean AND NOT EXISTS (
          SELECT 1 FROM users WHERE id = $1::uuid OR (lower(email) = lower($3::varchar) AND deleted_at IS NULL)

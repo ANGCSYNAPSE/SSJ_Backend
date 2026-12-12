@@ -83,7 +83,7 @@ adminActivityRouter.get(
             link: "/upgrades",
           };
         case "signup":
-          return { title: `${row.who} joined`, detail: "New member", link: "/verification" };
+          return { title: `${row.who} joined`, detail: "New devotee", link: "/verification" };
         case "registration":
           return { title: `New ${row.detail} registration`, detail: `${row.who} is waiting for review`, link: "/registrations" };
         case "payment":

@@ -74,7 +74,7 @@ const toAdminItem = (row) => ({
   email: row.email,
   mobile: row.mobile,
   isBlocked: row.is_blocked,
-  isMember: Number(row.paid) > 0,
+  hasPaid: Number(row.paid) > 0,
   status: row.status,
   interests: row.interests ?? [],
   skills: row.skills ?? [],

@@ -4,7 +4,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { validate } from "../middleware/validate.js";
 import { signupFlowLimiter as authLimiter, signupPhotoLimiter } from "../middleware/rateLimiter.js";
-import { photoUpload } from "../middleware/upload.js";
+import { checkPhoto, photoUpload } from "../middleware/upload.js";
 import { ApiError } from "../utils/ApiError.js";
 import { signupSchema } from "../validators/auth.validator.js";
 import { SignupService } from "../services/signup.service.js";
@@ -160,6 +160,7 @@ signupFlowRouter.post(
   "/photo",
   signupPhotoLimiter,
   photoUpload.single("file"),
+  checkPhoto,
   asyncHandler(async (req, res) => {
     const id = pendingId.safeParse(req.body?.pendingId);
     if (!id.success) throw ApiError.badRequest(id.error.issues[0].message);

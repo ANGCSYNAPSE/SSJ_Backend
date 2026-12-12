@@ -7,7 +7,10 @@ import { validate } from "../middleware/validate.js";
 import { UserModel } from "../models/user.model.js";
 import bcrypt from "bcryptjs";
 import { env } from "../config/env.js";
+import { sql } from "../config/database.js";
+import { ROLES } from "../config/roles.js";
 import { AuthService } from "../services/auth.service.js";
+import { standingOf, standingOfOne } from "../services/standing.service.js";
 import { setVerified } from "../services/verification.service.js";
 import { RefreshTokens } from "../models/refreshToken.model.js";
 import { forgetAccount } from "../middleware/accountStatus.js";
@@ -67,7 +70,7 @@ import { bulkDeleteSchema, changeRoleSchema, createUserSchema, updateUserSchema 
  *             type: object
  *             required: [role]
  *             properties:
- *               role: { type: string, enum: [member, artist, temple_admin, admin] }
+ *               role: { type: string, enum: [devotee, admin] }
  *     responses:
  *       200: { description: Role updated }
  *       400:
@@ -80,12 +83,25 @@ import { bulkDeleteSchema, changeRoleSchema, createUserSchema, updateUserSchema 
  */
 export const adminUsersRouter = Router();
 
+/**
+ * An admin's account belongs to the full admins: only they may edit, block, delete or reset it, or make someone an admin
+ * (or an admin a devotee). Otherwise an admin limited to "manage users" could make themselves a full admin through another
+ * account, or take over a full admin's by changing its email.
+ */
+async function fullAdminForAdmins(req, ids) {
+  if (req.adminAccess?.superAdmin) return;
+  const admins = await sql(`SELECT id FROM users WHERE id = ANY($1::uuid[]) AND role = $2`, [ids, ROLES.ADMIN]);
+  if (admins.length) throw ApiError.forbidden("Only a full admin can change an admin's account.");
+}
+
 adminUsersRouter.get(
   "/",
   ...requireAdmin,
   asyncHandler(async (_req, res) => {
     const users = await UserModel.list();
-    sendSuccess(res, { data: users });
+    // whether each is a Devotee yet (the registration fee is paid), and their tags: posts, art and the like
+    const standing = await standingOf(users.map((u) => u.id));
+    sendSuccess(res, { data: users.map((u) => ({ ...u, ...standing.get(u.id) })) });
   }),
 );
 
@@ -150,7 +166,7 @@ adminUsersRouter.get(
   asyncHandler(async (req, res) => {
     const user = await UserModel.findById(req.params.id);
     if (!user) throw ApiError.notFound();
-    sendSuccess(res, { data: user });
+    sendSuccess(res, { data: { ...user, ...(await standingOfOne(user.id)) } });
   }),
 );
 
@@ -162,6 +178,9 @@ adminUsersRouter.patch(
     const { status, ...fields } = req.validated;
     const existing = await UserModel.findById(req.params.id);
     if (!existing) throw ApiError.notFound();
+    await fullAdminForAdmins(req, [existing.id]);
+    const changesRole = fields.role !== undefined && fields.role !== existing.role;
+    if (changesRole && !req.adminAccess?.superAdmin) throw ApiError.forbidden("Only a full admin can change a role.");
 
     const conflicts = [];
     if (fields.email && fields.email !== existing.email && (await UserModel.findByEmail(fields.email))) {
@@ -177,7 +196,7 @@ adminUsersRouter.patch(
       patch.isBlocked = status === "suspended";
     }
     // Admins can't lock themselves out or demote themselves by accident.
-    if (req.params.id === req.user.id && (patch.isBlocked || (patch.role && patch.role !== "admin"))) {
+    if (req.params.id === req.user.id && (patch.isBlocked || (patch.role && patch.role !== ROLES.ADMIN))) {
       throw ApiError.badRequest("You can't suspend or demote your own account.");
     }
 
@@ -197,6 +216,7 @@ adminUsersRouter.delete(
     if (req.params.id === req.user.id) {
       throw ApiError.badRequest("You can't delete your own account.");
     }
+    await fullAdminForAdmins(req, [req.params.id]);
     const removed = await UserModel.softDelete(req.params.id, req.user.id);
     if (!removed) throw ApiError.notFound();
     await signOutEverywhere([req.params.id]);
@@ -214,6 +234,7 @@ adminUsersRouter.post(
   validate(bulkDeleteSchema),
   asyncHandler(async (req, res) => {
     const ids = [...new Set(req.validated.ids)];
+    await fullAdminForAdmins(req, ids);
     const removed = await UserModel.softDeleteMany(ids, req.user.id);
     await signOutEverywhere(removed);
     const skippedSelf = ids.includes(req.user.id);
@@ -238,6 +259,7 @@ adminUsersRouter.post(
   asyncHandler(async (req, res) => {
     const user = await UserModel.findById(req.params.id);
     if (!user) throw ApiError.notFound();
+    await fullAdminForAdmins(req, [user.id]);
     await AuthService.requestPasswordReset(user.email);
     sendSuccess(res, { message: `Reset link sent to ${user.email}.` });
   }),
@@ -247,6 +269,7 @@ adminUsersRouter.patch(
   "/:id/block",
   ...requireAdmin,
   asyncHandler(async (req, res) => {
+    await fullAdminForAdmins(req, [req.params.id]);
     const updated = await UserModel.setBlocked(req.params.id, true);
     if (!updated) throw ApiError.notFound();
     await signOutEverywhere([req.params.id]);
@@ -258,6 +281,7 @@ adminUsersRouter.patch(
   "/:id/unblock",
   ...requireAdmin,
   asyncHandler(async (req, res) => {
+    await fullAdminForAdmins(req, [req.params.id]);
     const updated = await UserModel.setBlocked(req.params.id, false);
     if (!updated) throw ApiError.notFound();
     forgetAccount(req.params.id);
@@ -270,6 +294,8 @@ adminUsersRouter.patch(
   ...requireAdmin,
   validate(changeRoleSchema),
   asyncHandler(async (req, res) => {
+    // only full admins reach this (middleware/permissions.js); none of them can shut themselves out by accident
+    if (req.params.id === req.user.id) throw ApiError.badRequest("You can't change your own role.");
     const updated = await UserModel.setRole(req.params.id, req.validated.role);
     if (!updated) throw ApiError.notFound();
     forgetAccount(req.params.id);

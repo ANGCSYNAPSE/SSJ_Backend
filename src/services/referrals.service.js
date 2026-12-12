@@ -13,7 +13,7 @@ import { ReferralModel, REFERRAL_POINTS, isMissingSchema, normaliseCode, ownerId
 const RULES_KEY = "referral_rules";
 
 /** The main account's membership ID: it heads the foundation, so it is number one. */
-export const MAIN_MEMBER_ID = "SJ-0001";
+export const MAIN_DEVOTEE_ID = "SJ-0001";
 
 /** The main account's id, for showing its membership ID (null when it cannot be read). */
 export async function mainAccountIdNow() {
@@ -706,7 +706,7 @@ export async function branch(parentId, rootId = null) {
        UNION ALL
        SELECT d.root, r.referred_user_id, d.depth + 1 FROM down d JOIN referrals r ON r.referrer_id = d.id WHERE d.depth < ${DEPTH}
      )
-     SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.role, k.created_at AS joined_at, k.via_code,
+     SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_verified, u.role, k.created_at AS joined_at, k.via_code,
             (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id AND d.depth = 1)::int AS direct,
             (SELECT COUNT(*) FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL WHERE d.root = u.id)::int AS network,
             ROUND((SELECT COALESCE(SUM(l.points), 0) FROM referral_ledger l WHERE l.user_id = u.id AND ${COUNTED}), 3)::float8 AS points,
@@ -724,7 +724,6 @@ export async function branch(parentId, rootId = null) {
     name: r.full_name,
     photoUrl: r.avatar_url ?? null,
     location: r.location ?? null,
-    isMember: Boolean(r.is_member),
     verified: Boolean(r.is_verified),
     joinedAt: r.joined_at,
     direct: r.direct,
@@ -893,7 +892,7 @@ export async function roots() {
   const main = await mainAccountId(await readRules());
   if (main) {
     const [row] = await sql(
-      `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.role, u.created_at,
+      `SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_verified, u.role, u.created_at,
               ((SELECT COUNT(*) FROM referrals r JOIN users x ON x.id = r.referred_user_id AND x.deleted_at IS NULL WHERE r.referrer_id = u.id)
                 + (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL AND v.role <> 'admin' AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = v.id)))::int AS direct,
               (SELECT COUNT(*) FROM users v WHERE v.id <> u.id AND v.deleted_at IS NULL AND v.role <> 'admin')::int AS network,
@@ -907,7 +906,6 @@ export async function roots() {
         name: row.full_name,
         photoUrl: row.avatar_url ?? null,
         location: row.location ?? null,
-        isMember: Boolean(row.is_member),
         verified: Boolean(row.is_verified),
         joinedAt: row.created_at,
         direct: row.direct,
@@ -931,7 +929,7 @@ export async function roots() {
        UNION ALL
        SELECT d.root, r.referred_user_id, d.depth + 1 FROM down d JOIN referrals r ON r.referrer_id = d.id WHERE d.depth < ${DEPTH}
      )
-     SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_member, u.is_verified, u.created_at,
+     SELECT u.id, u.full_name, u.avatar_url, u.location, u.is_verified, u.created_at,
             COUNT(*) FILTER (WHERE d.depth = 1)::int AS direct, COUNT(*)::int AS network
        FROM down d JOIN users x ON x.id = d.id AND x.deleted_at IS NULL JOIN users u ON u.id = d.root
       GROUP BY u.id ORDER BY network DESC`,
@@ -942,7 +940,6 @@ export async function roots() {
     name: r.full_name,
     photoUrl: r.avatar_url ?? null,
     location: r.location ?? null,
-    isMember: Boolean(r.is_member),
     verified: Boolean(r.is_verified),
     joinedAt: r.created_at,
     direct: r.direct,

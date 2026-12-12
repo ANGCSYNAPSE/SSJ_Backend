@@ -73,5 +73,5 @@ export const upgradeLevelsSchema = z
   .strict();
 
 export const upgradeDecisionSchema = z.object({ note: z.string().trim().max(1000).optional() }).strict();
-export const upgradeDeclineSchema = z.object({ reason: z.string().trim().min(5, "Give a reason (it is shown to the member).").max(1000) }).strict();
+export const upgradeDeclineSchema = z.object({ reason: z.string().trim().min(5, "Give a reason (it is shown to the devotee).").max(1000) }).strict();
 export const upgradeRecordSchema = z.object({ reference: z.string().trim().min(2, "Say how it was paid (cash, UPI reference...).").max(200) }).strict();

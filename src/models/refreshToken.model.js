@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { sql } from "../config/database.js";
 import { env } from "../config/env.js";
+import { issuedTooEarly } from "../middleware/accountStatus.js";
 
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 
@@ -43,8 +44,13 @@ export const RefreshTokens = {
     }
     if (!payload.jti) return null;
 
-    const [row] = await sql(`SELECT * FROM refresh_tokens WHERE id = $1`, [payload.jti]);
+    const [row] = await sql(
+      `SELECT t.*, (SELECT to_jsonb(u) ->> 'tokens_valid_after' FROM users u WHERE u.id = t.user_id) AS valid_after FROM refresh_tokens t WHERE t.id = $1`,
+      [payload.jti],
+    );
     if (!row || row.token_hash !== hash(token)) return null;
+    // From before a password change or "sign out everywhere": it never works again, not even in the moment of grace below.
+    if (issuedTooEarly({ validAfter: row.valid_after ? Date.parse(row.valid_after) : null }, payload.iat)) return null;
     if (row.revoked_at) {
       // A token that was swapped for a newer one (replaced_by) and is shown again was copied: end every session.
       // A token ended on purpose (logout, password change) is simply refused: it must not sign out the

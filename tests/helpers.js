@@ -186,7 +186,7 @@ export async function createUser(tag, over = {}) {
   const [row] = await sql(
     `INSERT INTO users (full_name, email, mobile, password_hash, role, is_verified, is_blocked)
      VALUES ($1, $2, $3, $4, $5, TRUE, $6) RETURNING id, role`,
-    [who.fullName, who.email, who.mobile, passwordHash, over.role ?? "member", over.blocked ?? false],
+    [who.fullName, who.email, who.mobile, passwordHash, over.role ?? "devotee", over.blocked ?? false],
   );
   return { ...who, id: row.id, role: row.role };
 }

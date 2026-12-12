@@ -162,7 +162,7 @@ teamsRouter.get(
 );
 
 // the people who live in a place and below it (from their profiles): short cards, never an address or email; the phone
-// number only to someone signed in
+// number only to someone signed in, of those who chose to show it
 teamsRouter.get(
   "/bodies/:id/people",
   attachUserIfPresent,
@@ -180,7 +180,7 @@ teamsRouter.get(
   run(async (req, res) => sendSuccess(res, { data: await myPlace(req.user.id) })),
 );
 
-// the published members of a body, each with their card details (the phone number only to someone signed in)
+// the published members of a body, each with their card details (the phone number as above)
 teamsRouter.get(
   "/bodies/:id/members",
   attachUserIfPresent,

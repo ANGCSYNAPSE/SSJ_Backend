@@ -199,7 +199,7 @@ adminUpgradesRouter.post(
       row.refundedAmount > 0 ? (row.refundStatus === "manual" ? `₹${row.refundedAmount.toLocaleString("en-IN")} to be returned by hand` : `₹${row.refundedAmount.toLocaleString("en-IN")} refund started`) : null,
       row.pointsBack > 0 ? `${row.pointsBack} points given back` : null,
     ].filter(Boolean);
-    sendSuccess(res, { message: `Declined.${back.length ? ` ${back.join(", ")}.` : ""} The member was told.`, data: row });
+    sendSuccess(res, { message: `Declined.${back.length ? ` ${back.join(", ")}.` : ""} The devotee was told.`, data: row });
   }),
 );
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { ROLES, ROLE_KEYS, roleNamed } from "../config/roles.js";
 
-const role = z.enum(["member", "artist", "temple_admin", "admin"]);
+const role = z.preprocess(roleNamed, z.enum(ROLE_KEYS));
 
 export const changeRoleSchema = z.object({ role });
 
@@ -23,7 +24,7 @@ export const createUserSchema = z.object({
     .min(8, "Password must be at least 8 characters.")
     .max(72)
     .regex(/(?=.*[a-zA-Z])(?=.*\d)/, "Password must include at least one letter and one number."),
-  role: role.default("member"),
+  role: z.preprocess((v) => v ?? ROLES.DEVOTEE, role),
   location: z.string().trim().max(255).optional(),
   avatarUrl: z.string().url().optional(),
   status: z.enum(["active", "suspended", "pending"]).default("pending"),

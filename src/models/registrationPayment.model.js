@@ -232,7 +232,7 @@ export const RegistrationPaymentModel = {
         payments: collected.payments,
         today: { amount: collected.today_total, count: collected.today_count },
       },
-      members: { total: counts.members, fullyPaid: counts.fully_paid, partial: counts.partial, unpaid: counts.unpaid },
+      devotees: { total: counts.members, fullyPaid: counts.fully_paid, partial: counts.partial, unpaid: counts.unpaid },
       outstanding: { amount: counts.outstanding, failedAttempts: attempts.failed, abandonedCheckouts: attempts.abandoned },
       collectionRate: expected === 0 ? 0 : Math.round((collected.total / expected) * 100),
     };

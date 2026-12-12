@@ -22,6 +22,9 @@ mediaRouter.get(/^\/(.+)$/, async (req, res, next) => {
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     // the website and the admin show these pictures from another address
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    // a file opened on its own can never run as a page (an older upload may be an SVG, which can hold a script)
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
     if (req.headers["if-none-match"] && req.headers["if-none-match"] === file.ETag) return res.status(304).end();
 
     const body = file.Body instanceof Readable ? file.Body : Readable.fromWeb(file.Body.transformToWebStream());

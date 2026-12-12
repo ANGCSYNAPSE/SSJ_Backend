@@ -137,7 +137,7 @@ const needId = (value) => {
 /** Refer & Earn is not part of a volunteer-only account. */
 const noVolunteerOnly = asyncHandler(async (req, _res, next) => {
   if (await isVolunteerOnly(req.user.id)) {
-    throw ApiError.forbidden("Refer & Earn opens when you become a member, give a seva or register with us.");
+    throw ApiError.forbidden("Refer & Earn opens when you pay the membership fee, give a seva or register with us.");
   }
   next();
 });

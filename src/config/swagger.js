@@ -37,7 +37,7 @@ const options = {
             mobile: { type: "string", example: "9876543210" },
             role: {
               type: "string",
-              enum: ["member", "artist", "temple_admin", "admin"],
+              enum: ["devotee", "admin"],
             },
             createdAt: { type: "string", format: "date-time" },
           },

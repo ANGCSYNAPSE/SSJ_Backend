@@ -1,4 +1,5 @@
 import { sql } from "../config/database.js";
+import { ROLES } from "../config/roles.js";
 import { teamName } from "../utils/teamName.js";
 
 /**
@@ -26,7 +27,6 @@ export function toUser(row) {
     mobileVerified: Boolean(row.mobile_verified_at),
     mobileVerifiedAt: row.mobile_verified_at ?? null,
     isBlocked: row.is_blocked,
-    isMember: row.is_member ?? false,
     location: row.location ?? null,
     avatarUrl: row.avatar_url ?? null,
     lastLoginAt: row.last_login_at ?? null,
@@ -40,7 +40,7 @@ const toDeletedUser = (r) => ({
   email: r.email,
   mobile: r.mobile,
   role: r.role,
-  memberNo: r.member_no,
+  devoteeNo: r.member_no,
   avatarUrl: r.avatar_url,
   location: r.location,
   joinedAt: r.joined_at,
@@ -52,7 +52,7 @@ const toDeletedUser = (r) => ({
 export const UserModel = {
   async findById(id) {
     const [row] = await sql`
-      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, created_at
+      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, created_at
       FROM users
       WHERE id = ${id} AND deleted_at IS NULL
     `;
@@ -61,7 +61,7 @@ export const UserModel = {
 
   async findByEmail(email) {
     const [row] = await sql`
-      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, created_at
+      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, created_at
       FROM users
       WHERE email = ${email} AND deleted_at IS NULL
     `;
@@ -71,7 +71,7 @@ export const UserModel = {
   /** Includes the hash — only for the login path, never returned to a client. */
   async findByEmailWithPassword(email) {
     const [row] = await sql`
-      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, created_at,
+      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, created_at,
              password_hash
       FROM users
       WHERE email = ${email} AND deleted_at IS NULL
@@ -82,7 +82,7 @@ export const UserModel = {
 
   async findByMobile(mobile) {
     const [row] = await sql`
-      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, created_at
+      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, created_at
       FROM users
       WHERE mobile = ${mobile} AND deleted_at IS NULL
     `;
@@ -94,17 +94,16 @@ export const UserModel = {
     email,
     mobile,
     passwordHash,
-    role = "member",
+    role = ROLES.DEVOTEE,
     location = null,
     avatarUrl = null,
     isVerified = false,
     isBlocked = false,
-    isMember = false,
   }) {
     const [row] = await sql`
-      INSERT INTO users (full_name, email, mobile, password_hash, role, location, avatar_url, is_verified, is_blocked, is_member)
-      VALUES (${fullName}, ${email}, ${mobile}, ${passwordHash}, ${role}, ${location}, ${avatarUrl}, ${isVerified}, ${isBlocked}, ${isMember})
-      RETURNING id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, created_at
+      INSERT INTO users (full_name, email, mobile, password_hash, role, location, avatar_url, is_verified, is_blocked)
+      VALUES (${fullName}, ${email}, ${mobile}, ${passwordHash}, ${role}, ${location}, ${avatarUrl}, ${isVerified}, ${isBlocked})
+      RETURNING id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, created_at
     `;
     return toUser(row);
   },
@@ -120,7 +119,6 @@ export const UserModel = {
       role: "role",
       isVerified: "is_verified",
       isBlocked: "is_blocked",
-      isMember: "is_member",
     };
     const entries = Object.entries(patch).filter(([key, value]) => key in columns && value !== undefined);
     if (entries.length === 0) return this.findById(id);
@@ -129,7 +127,7 @@ export const UserModel = {
     const values = entries.map(([, value]) => value);
     const rows = await sql(
       `UPDATE users SET ${setSql} WHERE id = $${values.length + 1} AND deleted_at IS NULL
-       RETURNING id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, last_login_at, created_at`,
+       RETURNING id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, last_login_at, created_at`,
       [...values, id],
     );
     return toUser(rows[0]);
@@ -224,8 +222,13 @@ export const UserModel = {
     }
   },
 
+  /**
+   * Sets a new password. Every sign-in made before this second stops working at once, the access tokens and the refresh
+   * tokens alike. The second is this server's own, as the tokens' are, so a token made right after it always works.
+   */
   async setPassword(id, passwordHash) {
-    await sql`UPDATE users SET password_hash = ${passwordHash} WHERE id = ${id}`;
+    const now = Math.floor(Date.now() / 1000);
+    await sql`UPDATE users SET password_hash = ${passwordHash}, tokens_valid_after = to_timestamp(${now}) WHERE id = ${id}`;
   },
 
   async touchLastLogin(id) {
@@ -235,7 +238,7 @@ export const UserModel = {
   /** Admin user-management list — every non-deleted account. */
   async list() {
     const rows = await sql`
-      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, last_login_at, created_at
+      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, last_login_at, created_at
       FROM users
       WHERE deleted_at IS NULL
       ORDER BY created_at DESC
@@ -247,7 +250,7 @@ export const UserModel = {
     const [row] = await sql`
       UPDATE users SET is_blocked = ${isBlocked}
       WHERE id = ${id} AND deleted_at IS NULL
-      RETURNING id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, created_at
+      RETURNING id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, created_at
     `;
     return toUser(row);
   },
@@ -256,7 +259,7 @@ export const UserModel = {
     const [row] = await sql`
       UPDATE users SET role = ${role}
       WHERE id = ${id} AND deleted_at IS NULL
-      RETURNING id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, created_at
+      RETURNING id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, created_at
     `;
     return toUser(row);
   },

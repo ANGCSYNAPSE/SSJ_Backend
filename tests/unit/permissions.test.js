@@ -91,7 +91,7 @@ describe("only a full admin", () => {
   it("can make someone an admin or change an admin's role, even with every permission", () => {
     assert.equal(can(everything, "PATCH", "/users/u1/role"), false);
     assert.equal(can(everything, "POST", "/users", { role: "admin" }), false);
-    assert.ok(can(everything, "POST", "/users", { role: "member" }));
+    assert.ok(can(everything, "POST", "/users", { role: "devotee" }));
     assert.equal(can(everything, "POST", "/roles"), false);
     assert.equal(can(everything, "PUT", "/roles/admins/u1"), false);
     assert.ok(can(everything, "GET", "/roles"));

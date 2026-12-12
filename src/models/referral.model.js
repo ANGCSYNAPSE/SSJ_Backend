@@ -114,7 +114,7 @@ export const ReferralModel = {
   async summaryFor(userId) {
     const [owner] = await sql(`SELECT referral_code FROM users WHERE id = $1`, [userId]);
     const rows = await sql(
-      `SELECT r.points, r.created_at, u.id, u.full_name, u.avatar_url, u.location, u.is_verified, u.is_member,
+      `SELECT r.points, r.created_at, u.id, u.full_name, u.avatar_url, u.location, u.is_verified,
               u.card_code, u.card_enabled, u.is_blocked,
               COALESCE((SELECT json_agg(DISTINCT a.type::text) FROM all_registrations a WHERE a.user_id = u.id AND a.status = 'approved'), '[]'::json) AS types,
               EXISTS (SELECT 1 FROM volunteers v WHERE v.user_id = u.id AND v.status = 'approved') AS is_volunteer
@@ -145,7 +145,6 @@ export const ReferralModel = {
         photoUrl: row.avatar_url ?? null,
         location: row.location ?? null,
         verified: Boolean(row.is_verified),
-        isMember: Boolean(row.is_member),
         isVolunteer: Boolean(row.is_volunteer),
         types: row.types ?? [],
         // A link to their card only while they are sharing it.

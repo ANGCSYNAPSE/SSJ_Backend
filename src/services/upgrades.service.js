@@ -216,7 +216,7 @@ export async function termOf(userId) {
 export async function request(user, { level: key, area, designation: asked, otherDesignation, note, application }) {
   const levels = await readLevels();
   const level = levelOf(levels, key);
-  if (!level || !level.enabled) throw ApiError.badRequest("This member level is not open just now.");
+  if (!level || !level.enabled) throw ApiError.badRequest("This level is not open just now.");
   if (COMING_SOON.includes(level.key)) throw ApiError.badRequest("This team is coming soon. Please choose another team for now.");
   const other = asked === OTHER_DESIGNATION;
   if (!other && !designationsFor(level.key).includes(asked)) throw ApiError.badRequest("Choose a designation.");
@@ -398,7 +398,7 @@ export async function placeInTeam(row) {
     if (!designation) return;
     await sql(
       `INSERT INTO team_appointments (user_id, body_id, designation_id, team, status, is_public, source, complimentary, complimentary_reason, note, admin_note, decided_by, decided_at, valid_until, history)
-       VALUES ($1, $2, $3, $10, 'approved', TRUE, 'admin', TRUE, 'Settled through the member upgrade', $4, $5, $6, NOW(),
+       VALUES ($1, $2, $3, $10, 'approved', TRUE, 'admin', TRUE, 'Settled through the membership upgrade', $4, $5, $6, NOW(),
                COALESCE($8::timestamptz, NOW()) + make_interval(months => $9::int), $7::jsonb)
        ON CONFLICT DO NOTHING`,
       [
@@ -406,7 +406,7 @@ export async function placeInTeam(row) {
         parent,
         designation.id,
         row.note ?? null,
-        `Member upgrade: ${row.level_name}`,
+        `Membership upgrade: ${row.level_name}`,
         row.accepted_by ?? row.decided_by ?? null,
         JSON.stringify([{ at: new Date().toISOString(), by: "admin", action: "approved", via: "member_upgrade", upgradeId: row.id }]),
         row.decided_at ?? null,
@@ -673,7 +673,7 @@ export async function recordOffline(id, adminId, reference) {
       WHERE id = $1 AND ((status = 'pending_payment' AND razorpay_order_id IS NULL) OR (status = 'approved' AND paid_at IS NULL AND accepted_at IS NOT NULL)) RETURNING *`,
     [id, reference, adminId],
   );
-  if (!row) throw ApiError.badRequest("Only a request waiting for its fee, that the member has not started paying online, can be marked paid here.");
+  if (!row) throw ApiError.badRequest("Only a request waiting for its fee, that the devotee has not started paying online, can be marked paid here.");
   await audit(adminId, "upgrade.record_payment", row.id, { reference, amount: Number(row.payable) });
   if (row.status === "approved") await complete(row);
   return publicRow(row);

@@ -43,14 +43,17 @@ app.use("/api/v1/media", mediaRouter);
 app.use("/api", apiLimiter);
 app.use("/api/v1", routes);
 
+// The documentation lists every admin route, so the live server does not show it (API_DOCS=on does, for a while).
+const docsOpen = (_req, _res, next) => (!isProduction || process.env.API_DOCS === "on" ? next() : next("route"));
+
 // Raw spec, for client generators and CI checks.
-app.get("/api/docs.json", (_req, res) => res.json(swaggerSpec));
+app.get("/api/docs.json", docsOpen, (_req, res) => res.json(swaggerSpec));
 
 // Swagger UI, loaded from a CDN instead of the swagger-ui-express bundled
 // static files — those live in node_modules/swagger-ui-dist and don't reach
 // Vercel's serverless bundle (they're read from disk at runtime, not
 // imported), so they 404 in production even though they work locally.
-app.get("/api/docs", (_req, res) => {
+app.get("/api/docs", docsOpen, (_req, res) => {
   res.removeHeader("Content-Security-Policy");
   res.type("html").send(`<!DOCTYPE html>
 <html>

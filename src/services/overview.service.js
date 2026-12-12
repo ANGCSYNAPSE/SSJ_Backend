@@ -1,7 +1,7 @@
 import { sql } from "../config/database.js";
 import { rowToEntity } from "../db/sqlRepository.js";
 import { teamName } from "../utils/teamName.js";
-import { MAIN_MEMBER_ID, mainAccountIdNow } from "./referrals.service.js";
+import { MAIN_DEVOTEE_ID, mainAccountIdNow } from "./referrals.service.js";
 
 /**
  * The numbers at the top of a person's profile, each read from its own records (never stored twice): membership, team,
@@ -94,7 +94,7 @@ export async function overviewFor(userId) {
   return {
     userId: user.id,
     // the main account heads the foundation: number one
-    memberId: mainId === user.id ? MAIN_MEMBER_ID : user.member_no ? `SJ-${new Date(user.created_at).getFullYear()}-${String(user.member_no).padStart(5, "0")}` : user.card_code ? `SJ-${user.card_code}` : null,
+    devoteeId: mainId === user.id ? MAIN_DEVOTEE_ID : user.member_no ? `SJ-${new Date(user.created_at).getFullYear()}-${String(user.member_no).padStart(5, "0")}` : user.card_code ? `SJ-${user.card_code}` : null,
     fullName: user.full_name,
     email: user.email,
     mobile: user.mobile,

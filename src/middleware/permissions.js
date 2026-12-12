@@ -1,5 +1,6 @@
 import { sql } from "../config/database.js";
 import { ApiError } from "../utils/ApiError.js";
+import { ROLES } from "../config/roles.js";
 
 /**
  * Admin roles and permissions (migration 064). An admin without a role is a full ("super") admin, as every admin was before
@@ -43,7 +44,8 @@ const of = (prefix) => PERMISSION_KEYS.filter((k) => k.startsWith(prefix));
  */
 export function permissionFor(method, path, body = {}) {
   const read = READ.has(method);
-  const p = path.replace(/\/+$/, "") || "/";
+  // routes are matched whatever their capitals ("/users/1/ROLE" reaches "/users/1/role"), so this must be too
+  const p = path.toLowerCase().replace(/\/+$/, "") || "/";
   const area = p.split("/")[1] ?? "";
 
   switch (area) {
@@ -57,8 +59,9 @@ export function permissionFor(method, path, body = {}) {
     case "users":
       // several screens choose people from the user list
       if (read) return need("users.manage", "teams.approve", "certificates.issue", "notifications.send", "referrals.manage");
-      // making someone an admin (or changing an admin's role) is for super admins only
-      if (/^\/users\/[^/]+\/role$/.test(p) || (method === "POST" && body?.role === "admin")) return SUPER;
+      // making someone an admin (or changing an admin's role) is for super admins only. Editing, blocking or deleting an
+      // admin's account is too: that depends on whose account it is, so users.routes.js checks it.
+      if (/^\/users\/[^/]+\/role$/.test(p) || (method === "POST" && body?.role === ROLES.ADMIN)) return SUPER;
       return need("users.manage");
 
     case "registrations":

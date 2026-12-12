@@ -13,6 +13,10 @@ import { ApiError } from "../utils/ApiError.js";
 import { signAccessToken } from "../utils/tokens.js";
 import { RefreshTokens } from "../models/refreshToken.model.js";
 import { accessOf } from "../middleware/permissions.js";
+import { forgetAccount } from "../middleware/accountStatus.js";
+import { standingOfOne } from "./standing.service.js";
+import { clearTries } from "./signInTries.service.js";
+import { sendCode, twoStepOn } from "./twoStep.service.js";
 
 /**
  * Business logic for authentication. Controllers stay thin: they parse input
@@ -21,7 +25,7 @@ import { accessOf } from "../middleware/permissions.js";
 const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
 const USER_COLUMNS =
-  "id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, is_member, location, avatar_url, created_at";
+  "id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, created_at";
 
 const RESET_CODE_MINUTES = 15;
 const RESET_TOKEN_MINUTES = 15;
@@ -30,15 +34,18 @@ const RESET_RESEND_SECONDS = 45;
 const RESET_MAX_PER_HOUR = 5;
 const resetCodeHash = (userId, code) => createHmac("sha256", env.jwt.refreshSecret).update(`pwreset:${userId}:${code}`).digest("hex");
 
+let dummyHash;
+
 export const AuthService = {
   /** Adds the categories (artist, temple, ...) the user has registered for. */
   async withProfiles(user) {
     if (!user) return user;
-    const [profiles, { paid }, fee, volunteer] = await Promise.all([
+    const [profiles, { paid }, fee, volunteer, standing] = await Promise.all([
       listProfilesForUser(user.id),
       RegistrationPaymentModel.paidSummary(user.id),
       getRegistrationFee(),
       VolunteerModel.findByUser(user.id),
+      standingOfOne(user.id),
     ]);
     // Admins never pay a fee. A volunteer who has paid nothing is "free": not held back, not reminded (they may pay later to become a member).
     const registrationFee = user.role === "admin" ? "paid" : volunteer && paid <= 0 ? "free" : feeState(paid, fee);
@@ -46,8 +53,9 @@ export const AuthService = {
     // "volunteer": free, and nothing else done yet; the site shows such an account less (no bell, a short profile).
     const access = volunteer && (await isVolunteerOnly(user.id)) ? "volunteer" : "full";
     // an admin's role and what it allows, so the admin panel shows only what they may use
-    const admin = user.role === "admin" ? await accessOf(user.id) : undefined;
-    return { ...user, profiles, volunteer: toVolunteer(volunteer) ?? undefined, registrationFee, paymentsPaused: env.paymentsPaused, access, ...(admin ? { admin } : {}) };
+    const admin = user.role === "admin" ? { ...(await accessOf(user.id)), twoStep: await twoStepOn(user.id) } : undefined;
+    // `isDevotee`: the registration fee is paid. `tags`: their posts, art and the like, which are not roles.
+    return { ...user, isDevotee: standing.isDevotee, tags: standing.tags, profiles, volunteer: toVolunteer(volunteer) ?? undefined, registrationFee, paymentsPaused: env.paymentsPaused, access, ...(admin ? { admin } : {}) };
   },
 
   /**
@@ -158,13 +166,17 @@ export const AuthService = {
     return repo.create({ ...profile, userId, missingFields: missingFieldsFor(category, profile) });
   },
 
-  async login({ email, password }) {
+  /**
+   * Checks the email and password. Returns { user, accessToken }, or { twoStep } for an admin who has the second step on:
+   * they are not signed in until they give the code emailed to them.
+   */
+  async login({ email, password, remember = true }) {
     const record = await UserModel.findByEmailWithPassword(email);
 
-    // Hash a dummy value when the user is absent so the response time does not
-    // reveal whether the email is registered.
+    // Check against a made-up hash when there is no such account, so the time taken does not reveal which emails have one.
     if (!record) {
-      await bcrypt.compare(password, "$2a$12$invalidinvalidinvalidinvalidinva");
+      dummyHash ??= bcrypt.hash(randomBytes(16).toString("hex"), env.bcryptRounds);
+      await bcrypt.compare(password, await dummyHash);
       throw ApiError.unauthorized();
     }
 
@@ -173,7 +185,18 @@ export const AuthService = {
       throw ApiError.unauthorized();
     }
 
+    await clearTries(email);
+    if (record.isBlocked) throw ApiError.forbidden("This account has been suspended. Please contact support.");
+
     const { passwordHash: _ignored, ...user } = record;
+    if (user.role === "admin" && (await twoStepOn(user.id))) {
+      return { twoStep: await sendCode(user, { purpose: "sign_in", remember }) };
+    }
+    return this.signIn(user);
+  },
+
+  /** Signs in someone who has proved who they are. */
+  async signIn(user) {
     await UserModel.touchLastLogin(user.id);
 
     return {
@@ -269,11 +292,14 @@ export const AuthService = {
     const passwordHash = await bcrypt.hash(password, env.bcryptRounds);
     await UserModel.setPassword(row.user_id, passwordHash);
     await sql`UPDATE password_resets SET used_at = NOW() WHERE user_id = ${row.user_id} AND used_at IS NULL`;
-    // A new password ends every signed-in session of that account.
+    // A new password ends every signed-in session of that account, and its access tokens stop working at once.
     await RefreshTokens.revokeAllForUser(row.user_id);
+    forgetAccount(row.user_id);
 
     // The owner is told, so a reset they did not ask for is noticed. A failed email must not undo the reset.
     const [owner] = await sql`SELECT email, full_name FROM users WHERE id = ${row.user_id}`;
+    // they have proved the account is theirs: a wait for too many wrong passwords ends
+    if (owner) await clearTries(owner.email);
     if (owner) {
       sendSecurityNoticeEmail({ to: owner.email, fullName: owner.full_name, what: "password", detail: "it was reset from the forgot-password link" }).catch((error) =>
         console.error("[mail] security notice failed:", error.message),

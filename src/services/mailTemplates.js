@@ -71,6 +71,34 @@ Jai Shri Shyam`,
   };
 }
 
+/** The code an admin gives after their password (two-step sign-in). */
+export function signInCodeEmail({ fullName, code, minutes }) {
+  return {
+    subject: `${code} is your Shyam Jagat Foundation sign-in code`,
+    text: `Hi ${fullName},
+
+Your Shyam Jagat Foundation admin sign-in code is ${code}.
+It works for ${minutes} minutes.
+
+If you are not signing in right now, someone knows your password: please change it. Never share this code with anyone.
+
+Jai Shri Shyam`,
+    html: layout({
+      preheader: `Your sign-in code is ${code}`,
+      title: "Your sign-in code",
+      bodyHtml: `
+        <p style="margin:0 0 18px 0;font-size:15px;line-height:1.6;color:#595656;text-align:center;">Hi ${esc(fullName)}, enter this code in the admin panel.</p>
+        <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto 18px auto;">
+          <tr><td align="center" style="background:#fff7ea;border:1px solid #f0d9ad;border-radius:12px;padding:16px 26px;">
+            <span style="display:block;white-space:nowrap;font-family:'SF Mono','Cascadia Mono',Consolas,'Courier New',monospace;font-size:34px;line-height:1;font-weight:bold;letter-spacing:7px;color:#6b1f1f;">${esc(code)}</span>
+          </td></tr>
+        </table>
+        <p style="margin:0 0 6px 0;font-size:14px;line-height:1.5;color:#595656;text-align:center;">This code expires in <b>${esc(minutes)} minutes</b>.</p>
+        <p style="margin:0;font-size:13px;line-height:1.6;color:#8a8580;text-align:center;">If you are not signing in right now, someone knows your password: please change it. Never share this code with anyone.</p>`,
+    }),
+  };
+}
+
 export function signupOtpEmail({ fullName, code, minutes }) {
   return {
     subject: `${code} is your Shyam Jagat Foundation verification code`,

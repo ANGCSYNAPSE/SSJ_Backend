@@ -9,6 +9,8 @@ import {
   forgotPasswordSchema,
   verifyResetCodeSchema,
   resetPasswordSchema,
+  loginCodeSchema,
+  loginCodeAgainSchema,
   checkAvailabilitySchema,
 } from "../validators/auth.validator.js";
 
@@ -136,6 +138,20 @@ router.post(
  *         $ref: '#/components/responses/Unauthorized'
  */
 router.post("/login", authLimiter, validate(loginSchema), authController.login);
+
+/**
+ * @openapi
+ * /api/v1/auth/login/code:
+ *   post:
+ *     tags: [Auth]
+ *     summary: Second step of an admin's sign-in (the emailed code)
+ *     description: "When an admin has two-step sign-in on, /auth/login answers { twoStep: { challenge, email, minutes, resendAfterSeconds } } and no session. Send { challenge, code } here to be signed in; /auth/login/code/resend with { challenge } emails another code."
+ *     responses:
+ *       200: { description: Signed in }
+ *       400: { description: Wrong or expired code }
+ */
+router.post("/login/code", authLimiter, validate(loginCodeSchema), authController.loginCode);
+router.post("/login/code/resend", authLimiter, validate(loginCodeAgainSchema), authController.loginCodeAgain);
 
 /**
  * @openapi

@@ -39,13 +39,16 @@ describe("changing sign-in details needs authorisation", () => {
     assert.equal(res.body.data.fullName, "Renamed Person");
   });
 
-  it("a plain member cannot change email or mobile (that needs a verification step)", async () => {
+  it("a devotee cannot change the email, and changes the mobile number only with the password (it is then unverified)", async () => {
     const user = await createUser(TAG);
     const token = await tokenOf(user);
     const email = await patchAccount(token, { email: makeIdentity(TAG).email, currentPassword: PASSWORD });
     assert.equal(email.status, 403);
-    const mobile = await patchAccount(token, { mobile: makeIdentity(TAG).mobile, currentPassword: PASSWORD });
-    assert.equal(mobile.status, 403);
+    const { mobile } = makeIdentity(TAG);
+    assert.equal((await patchAccount(token, { mobile })).status, 400, "needs the password");
+    const changed = await patchAccount(token, { mobile, currentPassword: PASSWORD });
+    assert.equal(changed.status, 200);
+    assert.equal(changed.body.data.mobileVerified, false);
   });
 
   it("fields that are not allowed are refused, so a role cannot be changed this way", async () => {

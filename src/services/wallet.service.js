@@ -25,7 +25,7 @@ const CONFIG_KEY = "points_redemption";
 export const SERVICES = {
   seva: "Seva bookings",
   registration: "Registration fee",
-  upgrade: "Member upgrade",
+  upgrade: "Membership upgrade",
 };
 
 /**

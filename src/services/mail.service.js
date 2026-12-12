@@ -1,7 +1,7 @@
 import nodemailer from "nodemailer";
 import { env, isProduction } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
-import { contactMessageEmail, donationReceiptEmail, passwordResetCodeEmail, passwordResetEmail, paymentReceiptEmail, refundEmail, securityNoticeEmail, signupOtpEmail, volunteerWelcomeEmail, welcomeEmail } from "./mailTemplates.js";
+import { contactMessageEmail, donationReceiptEmail, passwordResetCodeEmail, passwordResetEmail, paymentReceiptEmail, refundEmail, securityNoticeEmail, signInCodeEmail, signupOtpEmail, volunteerWelcomeEmail, welcomeEmail } from "./mailTemplates.js";
 
 /** Test mode only: every email "sent" during a test run. */
 export const mailOutbox = [];
@@ -69,6 +69,12 @@ export async function sendDonationReceiptEmail({ to, donorName, receiptNo, paidA
 export async function sendPasswordResetCodeEmail({ to, fullName, code, minutes }) {
   const mail = passwordResetCodeEmail({ fullName, code, minutes });
   await deliver({ to, ...mail }, { log: `Password reset code: ${code}` });
+}
+
+/** The code an admin gives after their password. */
+export async function sendSignInCodeEmail({ to, fullName, code, minutes }) {
+  const mail = signInCodeEmail({ fullName, code, minutes });
+  await deliver({ to, ...mail }, { log: `Sign-in code: ${code}` });
 }
 
 export async function sendSignupOtpEmail({ to, fullName, code, minutes }) {

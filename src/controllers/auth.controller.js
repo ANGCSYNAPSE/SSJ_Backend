@@ -13,6 +13,8 @@ import { RefreshTokens } from "../models/refreshToken.model.js";
 import { sql } from "../config/database.js";
 import { forgetAccount } from "../middleware/accountStatus.js";
 import { SignupService } from "../services/signup.service.js";
+import { clearTries, takeTry } from "../services/signInTries.service.js";
+import { checkCode, sendCode, waitingFor } from "../services/twoStep.service.js";
 
 const sessionContext = (req) => ({ ip: req.ip, userAgent: req.headers["user-agent"] });
 
@@ -38,6 +40,8 @@ export const checkAvailability = asyncHandler(async (req, res) => {
 
 export const login = asyncHandler(async (req, res) => {
   const { remember, ...credentials } = req.validated;
+  const keep = remember !== false;
+  await takeTry(credentials.email);
 
   // An email with no account may still belong to a signup the person never finished (verified, or even
   // further). Their password proves it is theirs, so send them back to the step they had reached; they
@@ -45,6 +49,7 @@ export const login = asyncHandler(async (req, res) => {
   if (!(await UserModel.findByEmail(credentials.email))) {
     const resume = await SignupService.resumeFromLogin(credentials);
     if (resume) {
+      await clearTries(credentials.email);
       return sendSuccess(res, {
         message: "Your registration is not finished yet. Let's continue.",
         data: { resume },
@@ -52,14 +57,32 @@ export const login = asyncHandler(async (req, res) => {
     }
   }
 
-  const { user, accessToken } = await AuthService.login(credentials);
-  const keep = remember !== false;
+  const { user, accessToken, twoStep } = await AuthService.login({ ...credentials, remember: keep });
+  if (twoStep) return sendSuccess(res, { message: "We have emailed you a 6-digit code.", data: { twoStep } });
   setRefreshCookie(res, await RefreshTokens.issue(user, { remember: keep, ...sessionContext(req) }), { remember: keep });
 
   return sendSuccess(res, {
     message: "Signed in successfully.",
     data: { user, accessToken },
   });
+});
+
+/** The second step of an admin's sign-in: the code that was emailed. Only now are they signed in. */
+export const loginCode = asyncHandler(async (req, res) => {
+  const { userId, remember } = await checkCode({ ...req.validated, purpose: "sign_in" });
+  const found = await UserModel.findById(userId);
+  if (!found || found.isBlocked) throw ApiError.forbidden("This account has been suspended. Please contact support.");
+  const { user, accessToken } = await AuthService.signIn(found);
+  setRefreshCookie(res, await RefreshTokens.issue(user, { remember, ...sessionContext(req) }), { remember });
+  return sendSuccess(res, { message: "Signed in successfully.", data: { user, accessToken } });
+});
+
+/** Sends that code again. */
+export const loginCodeAgain = asyncHandler(async (req, res) => {
+  const { userId, remember } = await waitingFor(req.validated.challenge);
+  const user = await UserModel.findById(userId);
+  if (!user || user.isBlocked) throw ApiError.badRequest("Please sign in again.");
+  return sendSuccess(res, { message: "We have emailed you a 6-digit code.", data: { twoStep: await sendCode(user, { purpose: "sign_in", remember }) } });
 });
 
 export const refresh = asyncHandler(async (req, res) => {

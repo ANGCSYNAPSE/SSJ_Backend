@@ -46,7 +46,7 @@ describe("token lifetimes", () => {
     const claims = jwt.decode(res.body.data.accessToken);
     assert.equal(claims.exp - claims.iat, 86_400);
     assert.equal(claims.sub, user.id);
-    assert.equal(claims.role, "member");
+    assert.equal(claims.role, "devotee");
   });
 
   it("the refresh token lasts 7 days, in an httpOnly cookie limited to the auth routes", async () => {

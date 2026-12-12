@@ -115,7 +115,7 @@ for (const category of CATEGORIES) {
       assert.equal(saved.status, 200, JSON.stringify(saved.body));
       assert.equal(saved.body.data.category, category);
 
-      const paid = await payPending(pendingId, 501);
+      const paid = await payPending(pendingId, 1100);
       assert.equal(paid.done.status, 201, JSON.stringify(paid.done.body));
       const { user, accessToken } = paid.done.body.data;
       assert.deepEqual(user.profiles.map((p) => p.category), [category]);

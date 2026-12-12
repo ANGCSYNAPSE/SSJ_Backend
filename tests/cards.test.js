@@ -44,7 +44,7 @@ describe("the digital card", () => {
     assert.equal(card.name, user.fullName);
     assert.equal(card.photoUrl, "https://example.com/me.jpg");
     assert.equal(card.location, "Jaipur, Rajasthan");
-    assert.deepEqual(card.kinds, ["Devotee"]);
+    assert.deepEqual(card.kinds, [], "everyone is a Devotee, so it is not written on the card");
     const text = JSON.stringify(open.body);
     assert.ok(!text.includes(user.email) && !text.includes(user.mobile), "no email or phone on a public card");
     assert.equal(card.id, undefined);
@@ -58,14 +58,14 @@ describe("the digital card", () => {
     const { code } = (await api("/me/card", { token })).body.data.card;
     await api("/me/card", { method: "PATCH", token, body: { enabled: true } });
     await sql(`INSERT INTO volunteers (user_id, city, state, interests, availability) VALUES ($1, 'Jaipur', 'Rajasthan', '["Gaushala seva"]', 'Weekends')`, [user.id]);
-    assert.deepEqual((await api(`/cards/${code}`)).body.data.kinds, ["Devotee"], "a volunteer not yet approved is not shown as one");
+    assert.deepEqual((await api(`/cards/${code}`)).body.data.kinds, [], "a volunteer not yet approved is not shown as one");
     await sql(`UPDATE volunteers SET status = 'approved' WHERE user_id = $1`, [user.id]);
     await sql(
       `INSERT INTO registration_payments (user_id, plan, amount_in_rupees, status, receipt, razorpay_order_id, paid_at)
-       VALUES ($1, 'part', 501, 'paid', 'SJ-REG-card', $2, NOW())`,
+       VALUES ($1, 'part', 1100, 'paid', 'SJ-REG-card', $2, NOW())`,
       [user.id, `order_card_${user.id}`],
     );
-    assert.deepEqual((await api(`/cards/${code}`)).body.data.kinds, ["Member", "Volunteer"]);
+    assert.deepEqual((await api(`/cards/${code}`)).body.data.kinds, ["Volunteer"]);
   });
 
   it("does not open for a blocked account, a made-up code or a badly shaped one", async () => {

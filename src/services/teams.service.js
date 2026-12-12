@@ -442,7 +442,7 @@ export async function apply(userId, input) {
 
   const q = await quote({ userId, designation, plan });
   if ((designation.fee > 0 || q.planFee > 0) && (await isVolunteerOnly(userId)) && !rules.volunteerMayHoldPaid) {
-    throw ApiError.forbidden("Volunteer accounts can hold free designations only. Become a member to apply for this one.");
+    throw ApiError.forbidden("Volunteer accounts can hold free designations only. Pay the membership fee to apply for this one.");
   }
 
   // a friend's code, if they joined without one (a code changes nothing once they have a referrer)
@@ -790,7 +790,7 @@ export async function registerByAdmin(input, adminId) {
     if (taken) throw ApiError.conflict("An account with this email or mobile already exists. Choose it from the list instead.");
     const passwordHash = await bcrypt.hash(randomBytes(24).toString("base64url"), env.bcryptRounds);
     const [user] = await sql(
-      `INSERT INTO users (full_name, email, mobile, password_hash, role, is_verified, location) VALUES ($1, lower($2), $3, $4, 'member', TRUE, $5) RETURNING id`,
+      `INSERT INTO users (full_name, email, mobile, password_hash, role, is_verified, location) VALUES ($1, lower($2), $3, $4, 'devotee', TRUE, $5) RETURNING id`,
       [fullName, email, mobile, passwordHash, input.person.location ?? null],
     );
     userId = user.id;

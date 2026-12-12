@@ -2,6 +2,7 @@ import { sql } from "../config/database.js";
 import { listBodies, pathOf } from "./teams.service.js";
 import { isVolunteerOnly } from "./access.service.js";
 import { ranksOf } from "./referrals.service.js";
+import { standingOf } from "./standing.service.js";
 
 /**
  * Where people live, placed in the National Team's tree (country → state → district → town, as far as the tree goes), from
@@ -156,6 +157,15 @@ async function placed() {
   return value;
 }
 
+/**
+ * What a person's card says they are: a Volunteer if they registered as one, else a Devotee (everyone is one, so the site shows
+ * no badge for it). Their art and the like follow as tags (their posts are shown on their own).
+ */
+const standingFields = (s, isVolunteer) => ({
+  kind: isVolunteer ? "Volunteer" : "Devotee",
+  tags: (s?.tags ?? []).filter((t) => t.kind !== "post" && t.kind !== "volunteer").map((t) => t.label),
+});
+
 /** How many people each place has, everyone below it included, and a few of their faces (name and photo only). */
 export async function placeCounts() {
   const { counts, faces, total } = await placed();
@@ -165,7 +175,7 @@ export async function placeCounts() {
 /**
  * The people in a place and below it, for its page: a short card each (name, photo, town or city, where in the tree, member or
  * volunteer, since when, the line they wrote about themselves, their links, their referral code and shared card). Never an
- * address or email; the phone number only when `withPhone` (the viewer is signed in). Members first.
+ * address or email; the phone number only to a signed-in viewer (`withPhone`) and only of those who chose to show it.
  */
 export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPhone = false } = {}) {
   const { peopleIn: byPlace, index } = await placed();
@@ -177,6 +187,7 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPho
     `SELECT u.id, u.full_name, u.avatar_url, u.location, u.mobile, u.is_member, u.is_verified, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
             to_jsonb(u) -> 'social_links' AS social_links, to_jsonb(u) ->> 'referral_code' AS referral_code,
             CASE WHEN (to_jsonb(u) ->> 'card_enabled')::boolean THEN to_jsonb(u) ->> 'card_code' END AS card_code,
+            to_jsonb(u) ->> 'card_show_contact' = 'true' AS shows_contact,
             EXISTS (SELECT 1 FROM volunteers v WHERE v.user_id = u.id) AS is_volunteer
        FROM users u
       WHERE u.id = ANY($1::uuid[]) AND ($2::text = '' OR u.full_name ILIKE '%' || $2 || '%' OR u.location ILIKE '%' || $2 || '%')
@@ -188,7 +199,7 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPho
   const volunteerOnly = new Set(
     (await Promise.all(rows.filter((u) => u.referral_code && !u.is_member).map(async (u) => ((await isVolunteerOnly(u.id).catch(() => false)) ? u.id : null)))).filter(Boolean),
   );
-  const ranks = await ranksOf(rows.map((u) => u.id)).catch(() => new Map());
+  const [ranks, standing] = await Promise.all([ranksOf(rows.map((u) => u.id)).catch(() => new Map()), standingOf(rows.map((u) => u.id))]);
   return rows.map((u) => {
     const placeId = placeOfId.get(u.id);
     const path = placeId ? pathOf(index.bodies, placeId) : [];
@@ -200,13 +211,12 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPho
       // "Uttarakhand / Uttarkashi": where in the tree they are, below the country
       place: path.slice(1).map((b) => b.name).join(" / ") || null,
       placeId: placeId ?? null,
-      isMember: Boolean(u.is_member),
-      // registered as a volunteer; everyone else who is not a member is a devotee
+      // registered as a volunteer
       isVolunteer: Boolean(u.is_volunteer),
       verified: Boolean(u.is_verified),
-      // for members who are signed in, so they can reach each other
-      phone: withPhone ? (u.mobile ?? null) : null,
-      kind: u.is_member ? "Member" : u.is_volunteer ? "Volunteer" : "Devotee",
+      // only when they chose to show it, and only to someone signed in
+      phone: withPhone && u.shows_contact ? (u.mobile ?? null) : null,
+      ...standingFields(standing.get(u.id), u.is_volunteer),
       since: u.created_at,
       bio: u.bio ? String(u.bio).slice(0, 300) : null,
       // the links they put on their profile, their code (its QR opens the registration with it filled in), and their shared card
@@ -222,8 +232,9 @@ export async function peopleIn(bodyId, { q = "", limit = 60, offset = 0, withPho
 }
 
 /**
- * The card details of some people (the same that a place's "Members in" list shows): verified, city, since, what they wrote,
- * their links, referral code, shared card and rank. The phone number only when `withPhone` (the viewer is signed in).
+ * The card details of some people (the same that a place's "Devotees in" list shows): verified, city, since, what they wrote,
+ * their links, referral code, shared card and rank. The phone number only to a signed-in viewer (`withPhone`) and only of those who
+ * chose to show it ("show my phone and email" on their digital card).
  */
 export async function personDetails(ids, { withPhone = false } = {}) {
   const unique = [...new Set(ids.filter(Boolean))];
@@ -232,6 +243,7 @@ export async function personDetails(ids, { withPhone = false } = {}) {
     `SELECT u.id, u.location, u.mobile, u.is_member, u.is_verified, u.created_at, to_jsonb(u) ->> 'bio' AS bio,
             to_jsonb(u) -> 'social_links' AS social_links, to_jsonb(u) ->> 'referral_code' AS referral_code,
             CASE WHEN (to_jsonb(u) ->> 'card_enabled')::boolean THEN to_jsonb(u) ->> 'card_code' END AS card_code,
+            to_jsonb(u) ->> 'card_show_contact' = 'true' AS shows_contact,
             EXISTS (SELECT 1 FROM volunteers v WHERE v.user_id = u.id) AS is_volunteer
        FROM users u WHERE u.id = ANY($1::uuid[]) AND u.deleted_at IS NULL`,
     [unique],
@@ -239,7 +251,7 @@ export async function personDetails(ids, { withPhone = false } = {}) {
   const volunteerOnly = new Set(
     (await Promise.all(rows.filter((u) => u.referral_code && !u.is_member).map(async (u) => ((await isVolunteerOnly(u.id).catch(() => false)) ? u.id : null)))).filter(Boolean),
   );
-  const ranks = await ranksOf(rows.map((u) => u.id)).catch(() => new Map());
+  const [ranks, standing] = await Promise.all([ranksOf(unique).catch(() => new Map()), standingOf(unique)]);
   return new Map(
     rows.map((u) => [
       u.id,
@@ -247,8 +259,8 @@ export async function personDetails(ids, { withPhone = false } = {}) {
         city: String(u.location ?? "").split(",")[0]?.trim() || null,
         location: u.location ?? null,
         verified: Boolean(u.is_verified),
-        phone: withPhone ? (u.mobile ?? null) : null,
-        kind: u.is_member ? "Member" : u.is_volunteer ? "Volunteer" : "Devotee",
+        phone: withPhone && u.shows_contact ? (u.mobile ?? null) : null,
+        ...standingFields(standing.get(u.id), u.is_volunteer),
         joined: u.created_at,
         about: u.bio ? String(u.bio).slice(0, 300) : null,
         links: u.social_links && typeof u.social_links === "object" ? u.social_links : {},

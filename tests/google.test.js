@@ -125,7 +125,7 @@ describe("sign up with Google", () => {
     // Step 2 (city and state), then the payment creates the account.
     assert.equal((await api("/auth/signup/profile", { body: { pendingId, profile: { city: "Jaipur", state: "Rajasthan" } } })).status, 200);
     assert.equal((await sql(`SELECT COUNT(*)::int AS n FROM users WHERE lower(email) = $1`, [profile.email]))[0].n, 0);
-    const paid = await payPending(pendingId, 501);
+    const paid = await payPending(pendingId, 1100);
     assert.equal(paid.done.status, 201, JSON.stringify(paid.done.body));
     const user = paid.done.body.data.user;
     assert.equal(user.emailVerified, true);
@@ -188,7 +188,7 @@ describe("deleting an account lets the same person start again from nothing", ()
     const started = await start(credential, newMobile());
     const pendingId = started.body.data.pendingId;
     await api("/auth/signup/profile", { body: { pendingId, profile: { city: "Jaipur", state: "Rajasthan" } } });
-    const paid = await payPending(pendingId, 501);
+    const paid = await payPending(pendingId, 1100);
     assert.equal(paid.done.status, 201);
 
     // The account is removed from the database (as an admin or developer might do).
@@ -207,7 +207,7 @@ describe("deleting an account lets the same person start again from nothing", ()
   it("the same for someone who signed up with an email and password", async () => {
     const { who, pendingId } = await startAndVerify(TAG);
     await api("/auth/signup/profile", { body: { pendingId, profile: { city: "Jaipur", state: "Rajasthan" } } });
-    const paid = await payPending(pendingId, 501);
+    const paid = await payPending(pendingId, 1100);
     assert.equal(paid.done.status, 201);
     await sql(`DELETE FROM users WHERE id = $1`, [paid.done.body.data.user.id]);
 
