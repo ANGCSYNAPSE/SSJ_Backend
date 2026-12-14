@@ -6,6 +6,8 @@ import { uploadBufferToCloudinary } from "./cloudinary.service.js";
 /**
  * Where uploaded files live. MEDIA_STORE picks the store:
  *   "cloudinary" (default): as before; Cloudinary hosts the file and gives its own address.
+ *   "s3":   the AWS bucket (MEDIA_S3_BUCKET), read through CloudFront at MEDIA_PUBLIC_URL. Files go under "uploads/", in the
+ *           same folders as on Cloudinary ("uploads/ssj/avatars/2026/12/<id>.jpg"), and the saved address is the CloudFront one.
  *   "neon": the private "uploads" bucket of the Neon branch (Neon Object Storage, S3-compatible). The file is then
  *           served by this API at /api/v1/media/<key> (see routes/media.routes.js), so the bucket itself stays private.
  *
@@ -37,6 +39,20 @@ function s3() {
   return client;
 }
 
+let awsClient;
+/** The AWS bucket's client. With no keys set, the AWS server's own role is used. */
+export function awsS3() {
+  const { bucket, region, publicUrl, accessKeyId, secretAccessKey } = env.media.aws;
+  if (!bucket || !publicUrl) throw new Error("AWS storage is not set up: MEDIA_S3_BUCKET and MEDIA_PUBLIC_URL are needed.");
+  awsClient ??= new S3Client({
+    region,
+    // a Neon AWS_ENDPOINT_URL_S3 left in the environment must not redirect these uploads
+    endpoint: `https://s3.${region}.amazonaws.com`,
+    ...(accessKeyId && secretAccessKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
+  });
+  return awsClient;
+}
+
 /** A key that is never reused: a new upload never replaces an old file, so the long browser cache is always right. */
 function keyFor(folder, mimeType) {
   const now = new Date();
@@ -54,6 +70,19 @@ export const MEDIA_KEY = /^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*\/\d{4}\/\d{2}\/[0-9a-f-
  * @returns {Promise<{ url: string, publicId: string }>}
  */
 export async function storeFile(buffer, { folder = "ssj", mimeType } = {}) {
+  if (env.media.store === "s3") {
+    const key = `uploads/${keyFor(folder, mimeType)}`;
+    await awsS3().send(
+      new PutObjectCommand({
+        Bucket: env.media.aws.bucket,
+        Key: key,
+        Body: buffer,
+        ContentType: mimeType || "application/octet-stream",
+        CacheControl: "public, max-age=31536000, immutable",
+      }),
+    );
+    return { url: `${env.media.aws.publicUrl}/${key}`, publicId: key };
+  }
   if (env.media.store !== "neon") {
     const result = await uploadBufferToCloudinary(buffer, { folder, mimeType });
     return { url: result.secure_url, publicId: result.public_id };

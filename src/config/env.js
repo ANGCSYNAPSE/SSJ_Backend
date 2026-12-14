@@ -46,7 +46,8 @@ export const env = {
     maxMb: Number(process.env.MAX_UPLOAD_MB ?? 8),
   },
 
-  // Where uploads are stored: "cloudinary" (default) or "neon" (the branch's "uploads" bucket). See services/media.service.js.
+  // Where uploads are stored: "cloudinary" (default), "s3" (the AWS bucket behind CloudFront) or "neon" (the branch's
+  // "uploads" bucket). See services/media.service.js.
   // Vercel reserves the AWS_* names (and sets AWS_REGION to its own region), so on Vercel use the NEON_S3_* names;
   // locally, the AWS_* values that `neon deploy` writes are read when the NEON_S3_* ones are not set.
   media: {
@@ -54,6 +55,16 @@ export const env = {
     bucket: process.env.NEON_S3_BUCKET ?? "uploads",
     // This API's own public address, used to build the address of each stored file.
     publicBase: (process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 5000}`).replace(/\/+$/, ""),
+    // MEDIA_STORE=s3: own names on purpose, so the AWS_* values Neon writes into .env never send uploads to Neon.
+    // No keys on the AWS server: it uses its own IAM role. MEDIA_S3_ACCESS_KEY_ID / _SECRET_ACCESS_KEY only where there is no role.
+    aws: {
+      bucket: process.env.MEDIA_S3_BUCKET ?? "",
+      region: process.env.MEDIA_S3_REGION ?? "ap-south-1",
+      // the address the files are read from (CloudFront), e.g. https://media.example.org
+      publicUrl: (process.env.MEDIA_PUBLIC_URL ?? "").replace(/\/+$/, ""),
+      accessKeyId: process.env.MEDIA_S3_ACCESS_KEY_ID,
+      secretAccessKey: process.env.MEDIA_S3_SECRET_ACCESS_KEY,
+    },
     s3: {
       endpoint: process.env.NEON_S3_ENDPOINT ?? process.env.AWS_ENDPOINT_URL_S3,
       region: process.env.NEON_S3_REGION ?? process.env.AWS_REGION ?? "us-east-2",
