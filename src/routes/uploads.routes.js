@@ -4,7 +4,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { checkFile, upload } from "../middleware/upload.js";
-import { storeFile } from "../services/media.service.js";
+import { storeFile, uploadFolder } from "../services/media.service.js";
 
 /**
  * @openapi
@@ -27,6 +27,10 @@ import { storeFile } from "../services/media.service.js";
  *             required: [file]
  *             properties:
  *               file: { type: string, format: binary }
+ *               folder:
+ *                 type: string
+ *                 description: What the file is for; it is kept in that folder. Unknown or missing goes to "other".
+ *                 enum: [avatars, registrations, gallery, seva, team, ads, blog, events, certificates]
  *     responses:
  *       201:
  *         description: Uploaded
@@ -59,7 +63,9 @@ uploadsRouter.post(
   checkFile(),
   asyncHandler(async (req, res) => {
     if (!req.file) throw ApiError.badRequest("No file received (expected field name 'file')");
-    const result = await storeFile(req.file.buffer, { mimeType: req.file.mimetype });
+    // the folder may come as a form field or as ?folder=
+    const folder = uploadFolder(req.body?.folder ?? req.query.folder);
+    const result = await storeFile(req.file.buffer, { folder, mimeType: req.file.mimetype });
     sendSuccess(res, {
       status: 201,
       message: "Uploaded.",

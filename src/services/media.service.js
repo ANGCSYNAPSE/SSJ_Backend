@@ -25,8 +25,33 @@ const EXTENSIONS = {
   "application/msword": "doc",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/mp4": "m4a",
   "video/mp4": "mp4",
+  "video/webm": "webm",
 };
+
+/**
+ * The folders an upload may be sorted into, by what the file is for. In the bucket they become
+ * "uploads/ssj/<folder>/<year>/<month>/<id>.<ext>"; on Cloudinary "ssj/<folder>/...".
+ */
+export const UPLOAD_FOLDERS = Object.freeze([
+  "avatars", // profile photos (website profile, signup, admin user form)
+  "registrations", // files and photos sent with a registration
+  "gallery", // photos and videos people share to the gallery
+  "seva", // seva activity photos (website and admin)
+  "team", // team member photos (admin)
+  "ads", // ad creatives (admin)
+  "blog", // blog cover pictures (admin)
+  "events", // event covers and event gallery (admin)
+  "certificates", // certificate templates (admin)
+]);
+
+/** The storage folder for a requested name; anything unknown or missing goes to "ssj/other". */
+export function uploadFolder(requested) {
+  const name = String(requested ?? "").trim().toLowerCase();
+  return `ssj/${UPLOAD_FOLDERS.includes(name) ? name : "other"}`;
+}
 
 let client;
 /** One S3 client per running copy of the API. Neon needs path-style addresses. */

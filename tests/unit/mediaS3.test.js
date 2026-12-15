@@ -39,3 +39,13 @@ test("MEDIA_STORE=s3 without a bucket or address refuses instead of losing the f
   Object.assign(env.media, { store: "s3", aws: { ...env.media.aws, bucket: "", publicUrl: "" } });
   await assert.rejects(storeFile(Buffer.from("x"), { mimeType: "image/png" }), /MEDIA_S3_BUCKET/);
 });
+
+test("uploads are sorted into a known folder; anything else goes to ssj/other", async () => {
+  const { uploadFolder, UPLOAD_FOLDERS } = await import("../../src/services/media.service.js");
+  for (const name of UPLOAD_FOLDERS) assert.equal(uploadFolder(name), `ssj/${name}`);
+  assert.equal(uploadFolder("Events"), "ssj/events");
+  assert.equal(uploadFolder(undefined), "ssj/other");
+  assert.equal(uploadFolder(""), "ssj/other");
+  assert.equal(uploadFolder("../secrets"), "ssj/other");
+  assert.equal(uploadFolder("site"), "ssj/other");
+});
