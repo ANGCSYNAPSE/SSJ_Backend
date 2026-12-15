@@ -1,5 +1,5 @@
 import app from "./app.js";
-import { env } from "./config/env.js";
+import { env, isProduction } from "./config/env.js";
 import { assertDatabaseConnection } from "./config/database.js";
 
 async function start() {
@@ -12,8 +12,11 @@ async function start() {
   }
 
   const server = app.listen(env.port, () => {
-    console.log(`API listening on http://localhost:${env.port}`);
-    console.log(`Swagger docs at http://localhost:${env.port}/api/docs`);
+    // The API only listens on this machine's port; on the live server Nginx passes the public address to it.
+    console.log(`API listening on port ${env.port} (${env.nodeEnv} mode)`);
+    if (!isProduction || process.env.API_DOCS === "on") {
+      console.log(`API docs at http://localhost:${env.port}/api/docs`);
+    }
   });
 
   const shutdown = (signal) => {
