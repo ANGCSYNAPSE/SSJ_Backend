@@ -41,6 +41,11 @@ if (env.nodeEnv !== "test") app.use(morgan(isProduction ? "combined" : "dev"));
 app.use("/api/v1/media", mediaRouter);
 
 app.use("/api", apiLimiter);
+// Answers carry member data and sign-in state: no browser or proxy keeps a copy unless a route says otherwise.
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 app.use("/api/v1", routes);
 
 // The documentation lists every admin route, so the live server does not show it (API_DOCS=on does, for a while).
