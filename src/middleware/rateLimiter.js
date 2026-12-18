@@ -30,6 +30,13 @@ function personKey(req) {
   return `ip:${req.ip}`;
 }
 
+/*
+ * Why the per-address numbers below are generous: the website forwards every visitor's call through Vercel, so
+ * the API sees a few shared Vercel addresses, not each visitor's own. A tight per-address limit would then lock
+ * out everyone at once (an event with a thousand sign-ups). Guessing stays blocked by the per-code and
+ * per-account caps (5 wrong tries) in the services, which do not depend on the address.
+ */
+
 /**
  * Baseline limit applied to the whole API. Reading pages is cheap and a single page can make many calls, so
  * reads get a much larger allowance than changes. Logins, signup, contact and codes keep their own tight limits.
@@ -37,7 +44,7 @@ function personKey(req) {
 export const apiLimiter = rateLimit({
   ...shared,
   windowMs: 15 * 60 * 1000,
-  max: (req) => (req.method === "GET" || req.method === "HEAD" ? 2000 : 400),
+  max: (req) => (req.method === "GET" || req.method === "HEAD" ? 6000 : 2000),
   keyGenerator: personKey,
 });
 
@@ -45,14 +52,14 @@ export const apiLimiter = rateLimit({
 export const availabilityLimiter = rateLimit({
   ...shared,
   windowMs: 15 * 60 * 1000,
-  max: 60,
+  max: 900,
 });
 
 /** Tighter limit on credential endpoints to slow brute-force attempts. */
 export const authLimiter = rateLimit({
   ...shared,
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 150,
   skipSuccessfulRequests: true,
 });
 
@@ -63,7 +70,7 @@ export const authLimiter = rateLimit({
 export const signupFlowLimiter = rateLimit({
   ...shared,
   windowMs: 15 * 60 * 1000,
-  max: 40,
+  max: 600,
   skipSuccessfulRequests: true,
 });
 
@@ -71,12 +78,12 @@ export const signupFlowLimiter = rateLimit({
 export const signupPhotoLimiter = rateLimit({
   ...shared,
   windowMs: 15 * 60 * 1000,
-  max: 12,
+  max: 400,
 });
 
 /** The contact form is public and sends an email, so one visitor can only send a few messages in a while. */
 export const contactLimiter = rateLimit({
   ...shared,
   windowMs: 15 * 60 * 1000,
-  max: 5,
+  max: 40,
 });

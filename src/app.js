@@ -29,18 +29,19 @@ app.use(
 // Razorpay's webhook needs the raw request body to verify its HMAC
 // signature, so it's mounted (with express.raw()) before the global JSON
 // body parser below — see routes/donations.routes.js.
-app.use("/api/v1", apiLimiter, donationsWebhookRouter);
-app.use("/api/v1", apiLimiter, registrationWebhookRouter);
+// The whole-API limit runs once per request. (Mounted beside each router, it counted every call three times.)
+// Stored pictures skip it: one page can show many of them, and they are cached for a year.
+app.use("/api", (req, res, next) => (req.path.startsWith("/v1/media/") ? next() : apiLimiter(req, res, next)));
+app.use("/api/v1", donationsWebhookRouter);
+app.use("/api/v1", registrationWebhookRouter);
 
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 if (env.nodeEnv !== "test") app.use(morgan(isProduction ? "combined" : "dev"));
 
-// Stored pictures are served before the rate limit: one page can show many of them, and they are cached for a year.
 app.use("/api/v1/media", mediaRouter);
 
-app.use("/api", apiLimiter);
 // Answers carry member data and sign-in state: no browser or proxy keeps a copy unless a route says otherwise.
 app.use("/api", (_req, res, next) => {
   res.set("Cache-Control", "no-store");
