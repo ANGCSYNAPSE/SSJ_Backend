@@ -13,6 +13,17 @@ function required(name) {
   return value;
 }
 
+/**
+ * The public website's address, used in QR codes, certificates and emails. On the live server a missing or localhost
+ * SITE_URL falls back to the real site, so nobody is ever handed a link that only opens on a developer's computer.
+ */
+export function siteUrlFrom(value, nodeEnv) {
+  const url = (value ?? "").trim().replace(/\/+$/, "");
+  const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url);
+  if (nodeEnv === "production" && (!url || isLocal)) return "https://www.shyamjagat.com";
+  return url || "http://localhost:3000";
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   port: Number(process.env.PORT ?? 5000),
@@ -86,7 +97,7 @@ export const env = {
   supportEmail: process.env.SUPPORT_EMAIL ?? "shyamjagatindia@gmail.com",
   // Where a message sent through the website's contact form is emailed.
   contactInbox: process.env.CONTACT_INBOX_EMAIL ?? "shyamjagatindia@gmail.com",
-  siteUrl: (process.env.SITE_URL ?? "http://localhost:3000").replace(/\/+$/, ""),
+  siteUrl: siteUrlFrom(process.env.SITE_URL, process.env.NODE_ENV),
   // While online payment is not working, a person may skip the registration fee and pay it later; nobody is held back for
   // not having paid. Switch payments back on by setting PAYMENTS_PAUSED=false. (Tests expect payment, unless they say so.)
   paymentsPaused: process.env.PAYMENTS_PAUSED ? process.env.PAYMENTS_PAUSED === "true" : process.env.NODE_ENV !== "test",
