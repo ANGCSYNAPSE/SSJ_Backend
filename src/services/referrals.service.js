@@ -737,8 +737,10 @@ export async function branch(parentId, rootId = null) {
 
 /**
  * A person's ledger, newest first. A member sees who joined (their own network) but not who referred them; the admin sees all.
+ * `ownOnly` leaves out what came from other people's referrals (level 2 and deeper, the main account's reward) and entries that
+ * were reversed. It only changes the list: balances still count every credited entry.
  */
-export async function ledgerOf(userId, { before = null, limit = 50, forAdmin = false } = {}) {
+export async function ledgerOf(userId, { before = null, limit = 50, forAdmin = false, ownOnly = false } = {}) {
   const rows = await sql(
     `SELECT l.*, r.full_name AS related_name, s.full_name AS source_name, a.full_name AS admin_name, m.name AS milestone_name,
             (r.deleted_at IS NOT NULL) AS related_left
@@ -748,6 +750,7 @@ export async function ledgerOf(userId, { before = null, limit = 50, forAdmin = f
        LEFT JOIN users a ON a.id = l.admin_id
        LEFT JOIN referral_milestones m ON m.id = l.milestone_id
       WHERE l.user_id = $1 AND ($2::timestamptz IS NULL OR l.created_at < $2::timestamptz)
+        ${ownOnly ? "AND l.status <> 'reversed' AND l.kind <> 'network' AND NOT (l.kind = 'referral' AND COALESCE(l.level, 1) > 1)" : ""}
       ORDER BY l.created_at DESC
       LIMIT $3`,
     [userId, before, Math.min(Math.max(limit, 1), 200)],
@@ -874,13 +877,13 @@ export async function overview() {
   }
 }
 
-/** One person, as the admin sees them: their summary, who is above them, and their whole ledger. */
+/** One person, as the admin sees them: their summary, who is above them, and their own ledger entries. */
 export async function adminDetail(userId) {
   const [user] = await sql(`SELECT full_name FROM users WHERE id = $1`, [userId]);
   if (!user) throw ApiError.notFound("This account was not found.");
   const summary = await summaryFor(userId, { forAdmin: true });
   const upline = await uplineOf(userId);
-  const ledger = summary.ledger ? await ledgerOf(userId, { limit: 200, forAdmin: true }) : [];
+  const ledger = summary.ledger ? await ledgerOf(userId, { limit: 200, forAdmin: true, ownOnly: true }) : [];
   return { ...summary, name: user.full_name, upline: upline.map((u) => ({ id: u.id, level: u.level, name: u.name, left: u.deleted })), entries: ledger };
 }
 
