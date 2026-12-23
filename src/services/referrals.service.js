@@ -509,7 +509,12 @@ async function balanceOf(userId) {
 
 /** Everyone who joined without a code: they sit directly under the main account. */
 // Admin accounts are for the admin panel only: they are never placed in the tree or counted in anyone's network.
-const UNREFERRED = `u.deleted_at IS NULL AND u.role <> 'admin' AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = u.id)`;
+// A volunteer-only account (free, nothing paid or registered) is not part of the tree either: it is listed with the volunteers.
+const VOLUNTEER_ONLY = `(EXISTS (SELECT 1 FROM volunteers vo WHERE vo.user_id = u.id)
+  AND NOT COALESCE(u.is_member, FALSE)
+  AND NOT EXISTS (SELECT 1 FROM registration_payments rp WHERE rp.user_id = u.id AND rp.status = 'paid')
+  AND NOT EXISTS (SELECT 1 FROM all_registrations ar WHERE ar.user_id = u.id))`;
+const UNREFERRED = `u.deleted_at IS NULL AND u.role <> 'admin' AND NOT EXISTS (SELECT 1 FROM referrals p WHERE p.referred_user_id = u.id) AND NOT ${VOLUNTEER_ONLY}`;
 
 async function milestonesFor(userId, size) {
   const rows = await sql(

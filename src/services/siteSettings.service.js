@@ -15,7 +15,7 @@ export const DEFAULTS = {
     contactEmail: "shyamjagatindia@gmail.com",
     phone: "+91 99900 53600",
     whatsapp: "+91 99900 53600",
-    office: "Shyam Jagat Foundation Trust, Sector 3, Vidhyadhar Nagar, Jaipur, Rajasthan - 302039",
+    office: "First Floor, Plot No. 70, Udyog Vihar Phase 6, Sector 37, Gurugram, Haryana 122004",
   },
   social: { facebook: "", instagram: "", youtube: "", twitter: "" },
   announcement: { enabled: false, text: "", link: "", tone: "info" },

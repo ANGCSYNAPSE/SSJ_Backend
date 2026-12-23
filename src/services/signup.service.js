@@ -216,8 +216,8 @@ export const SignupService = {
     if (byEmail) conflicts.push({ field: "email", message: "An account with this email already exists. Please sign in." });
     if (byMobile) conflicts.push({ field: "mobile", message: "An account with this mobile number already exists. Please sign in." });
     if (conflicts.length > 0) throw ApiError.conflict("This account already exists.", conflicts);
-    // A volunteer's account is free and has no Refer & Earn, so a code is neither checked nor kept.
-    if (category === "volunteer") referralCode = referralCode === undefined ? undefined : "";
+    // A volunteer may give the code of the friend who invited them: it is kept to show who brought them, but a volunteer's
+    // free account is not placed in the referral tree and earns nobody any points (see completion below).
     const referral = await checkReferralCode(referralCode, { email, mobile });
 
     const [existing] = await sql(
@@ -339,7 +339,6 @@ export const SignupService = {
       ]);
     }
 
-    if (category === "volunteer") referralCode = referralCode === undefined ? undefined : "";
     const referral = await checkReferralCode(referralCode, { email, mobile });
 
     const [existing] = await sql(
@@ -596,8 +595,9 @@ export const SignupService = {
       );
     }
 
-    // Every new account is somewhere under the main account at the top of the tree, which earns for it.
-    await welcomeToNetwork(result.user.id);
+    // Every new paying account is somewhere under the main account at the top of the tree, which earns for it. A volunteer's
+    // free account is not part of the tree: no welcome points, and nobody above them earns.
+    if (!free) await welcomeToNetwork(result.user.id);
 
     // The photo chosen during signup becomes the account's photo.
     if (pending.avatar_url) {

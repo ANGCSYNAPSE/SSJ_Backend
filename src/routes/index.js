@@ -1,6 +1,6 @@
 import { Router } from "express";
 import authRoutes from "./auth.routes.js";
-import { volunteerMeRouter, adminVolunteersRouter } from "./volunteers.routes.js";
+import { volunteerMeRouter, adminVolunteersRouter, volunteersPublicRouter } from "./volunteers.routes.js";
 import { cardMeRouter, publicCardRouter } from "./cards.routes.js";
 import { adsRouter, adsPublicExtrasRouter, adsAdminExtrasRouter } from "./ads.routes.js";
 import { blogCategoriesRouter, blogPostsRouter } from "./blog.routes.js";
@@ -126,6 +126,7 @@ router.use("/gallery", galleryRouter);
 router.use("/events/:eventId/volunteers", eventVolunteersRouter);
 router.use("/me/mobile", mobileRouter);
 router.use("/me/volunteer", volunteerMeRouter);
+router.use("/volunteers", volunteersPublicRouter);
 router.use("/me/card", cardMeRouter);
 router.use("/me/referrals", referralMeRouter);
 router.use("/me/wallet", walletMeRouter);
