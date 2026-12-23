@@ -93,9 +93,20 @@ async function loadIndex() {
 
 /**
  * Everyone's places, worked out together: the counts, and for each place the people in it and below it. Accounts that are
- * deleted, blocked and the team's own (admins) are left out. The main account is listed like anyone else (as a devotee):
+ * deleted, blocked, the team's own (admins) and volunteer-only accounts (listed apart, as Our Volunteers) are left out. The main account is listed like anyone else (as a devotee):
  * only its place at the top of the referral tree is kept from members, not the person.
  */
+/**
+ * A volunteer-only account (free, nothing paid or registered; see access.service isVolunteerOnly) is not part of the team tree:
+ * it is listed under "Our Volunteers" on the team page instead. Someone who holds a post is kept whatever else is true.
+ */
+const VOLUNTEER_ONLY = `(EXISTS (SELECT 1 FROM volunteers vo WHERE vo.user_id = u.id)
+  AND NOT COALESCE(u.is_member, FALSE)
+  AND NOT EXISTS (SELECT 1 FROM registration_payments rp WHERE rp.user_id = u.id AND rp.status = 'paid')
+  AND NOT EXISTS (SELECT 1 FROM all_registrations ar WHERE ar.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM donations dn WHERE dn.status = 'paid' AND (dn.user_id = u.id OR (dn.user_id IS NULL AND lower(dn.email) = lower(u.email))))
+  AND NOT EXISTS (SELECT 1 FROM team_appointments ta WHERE ta.user_id = u.id AND ta.status = 'approved'))`;
+
 async function placed() {
   if (cached && cached.until > Date.now()) return cached.value;
   const [index, people, posts] = await Promise.all([
@@ -103,7 +114,7 @@ async function placed() {
     // people with a photo first, so the faces shown on each place are real faces where there are any
     sql(
       `SELECT id, full_name, avatar_url, location, to_jsonb(u) ->> 'address' AS address FROM users u
-        WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin'
+        WHERE u.deleted_at IS NULL AND u.is_blocked = FALSE AND u.role <> 'admin' AND NOT ${VOLUNTEER_ONLY}
         ORDER BY (u.avatar_url IS NULL), u.is_member DESC, u.created_at`,
     ),
     // the places where people hold a post now (a President of Shimla counts in Shimla even if their address says elsewhere)

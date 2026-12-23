@@ -28,7 +28,7 @@ import { volunteerListQuerySchema, volunteerReviewSchema, volunteerSelfUpdateSch
  * /api/v1/volunteers:
  *   get:
  *     tags: [Volunteers]
- *     summary: Approved volunteers for the website's team page (name, photo, city and seva only; no contact details)
+ *     summary: Volunteers for the website's team page (approved or awaiting review) (name, photo, city and seva only; no contact details)
  *     responses:
  *       200: { description: Volunteers }
  * /api/v1/admin/volunteers:
@@ -127,7 +127,7 @@ export async function withInviters(rows) {
   });
 }
 
-/** Approved volunteers for the website. Mounted at /api/v1/volunteers. Only what a team page shows: never email or phone. */
+/** Volunteers for the website (approved, and new ones awaiting review; never rejected or blocked). Mounted at /api/v1/volunteers. Only what a team page shows: never email or phone. */
 export const volunteersPublicRouter = Router();
 
 volunteersPublicRouter.get(
@@ -136,13 +136,13 @@ volunteersPublicRouter.get(
     const rows = await sql(
       `SELECT v.id, v.city, v.state, v.interests, COALESCE(v.reviewed_at, v.created_at) AS since, u.full_name, u.avatar_url
          FROM volunteers v JOIN users u ON u.id = v.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE
-        WHERE v.status = 'approved'
+        WHERE v.status IN ('approved', 'pending')
         ORDER BY COALESCE(v.reviewed_at, v.created_at) DESC
         LIMIT 300`,
     );
     const [{ n }] = await sql(
       `SELECT COUNT(*)::int AS n FROM volunteers v JOIN users u ON u.id = v.user_id AND u.deleted_at IS NULL AND u.is_blocked = FALSE
-        WHERE v.status = 'approved'`,
+        WHERE v.status IN ('approved', 'pending')`,
     );
     res.set("Cache-Control", "public, max-age=300");
     sendSuccess(res, {
