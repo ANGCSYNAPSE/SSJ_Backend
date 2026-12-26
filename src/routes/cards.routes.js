@@ -9,7 +9,7 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import { isVolunteerOnly } from "../services/access.service.js";
-import { MAIN_DEVOTEE_ID, mainAccountIdNow, ranksOf } from "../services/referrals.service.js";
+import { mainAccountIdNow, membershipIdOf, ranksOf } from "../services/referrals.service.js";
 
 /**
  * A membership card and shareable digital card: membership number, name, photo, city and what the person is on Shyam Jagat Foundation,
@@ -74,10 +74,6 @@ function splitPlace(text) {
   return { city: parts.slice(0, -1).join(", "), state: parts.at(-1) };
 }
 
-/** "SJ-2026-00042": the year the person joined and their membership number (their card code until numbers exist). */
-const membershipId = (row) =>
-  row.member_no ? `SJ-${new Date(row.created_at).getFullYear()}-${String(row.member_no).padStart(5, "0")}` : `SJ-${row.card_code}`;
-
 /** `own` is the owner looking at their own card, which carries all of their details. */
 async function publicCard(row, { own = false } = {}) {
   const [kinds, listings, volunteers, membership, volunteerOnly, ranks, mainId] = await Promise.all([
@@ -98,7 +94,7 @@ async function publicCard(row, { own = false } = {}) {
   return {
     code: row.card_code,
     // the main account heads the foundation: number one
-    devoteeId: mainId === row.id ? MAIN_DEVOTEE_ID : membershipId(row),
+    devoteeId: membershipIdOf(row, mainId),
     name: row.full_name,
     photoUrl: row.avatar_url ?? listings.find((l) => !l.name && l.photo)?.photo ?? null,
     location,

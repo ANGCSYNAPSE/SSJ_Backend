@@ -14,7 +14,7 @@ import { standingOf, standingOfOne } from "../services/standing.service.js";
 import { setVerified } from "../services/verification.service.js";
 import { RefreshTokens } from "../models/refreshToken.model.js";
 import { forgetAccount } from "../middleware/accountStatus.js";
-import { welcomeToNetwork } from "../services/referrals.service.js";
+import { mainAccountIdNow, membershipIdOf, welcomeToNetwork } from "../services/referrals.service.js";
 import { bulkDeleteSchema, changeRoleSchema, createUserSchema, updateUserSchema } from "../validators/users.validator.js";
 
 /**
@@ -98,10 +98,16 @@ adminUsersRouter.get(
   "/",
   ...requireAdmin,
   asyncHandler(async (_req, res) => {
-    const users = await UserModel.list();
+    const [users, mainId] = await Promise.all([UserModel.list(), mainAccountIdNow()]);
     // whether each is a Devotee yet (the registration fee is paid), and their tags: posts, art and the like
     const standing = await standingOf(users.map((u) => u.id));
-    sendSuccess(res, { data: users.map((u) => ({ ...u, ...standing.get(u.id) })) });
+    sendSuccess(res, {
+      data: users.map(({ memberNo, cardCode, ...u }) => ({
+        ...u,
+        membershipId: membershipIdOf({ id: u.id, member_no: memberNo, card_code: cardCode, created_at: u.createdAt }, mainId),
+        ...standing.get(u.id),
+      })),
+    });
   }),
 );
 

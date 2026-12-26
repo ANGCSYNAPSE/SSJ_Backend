@@ -14,6 +14,15 @@ const RULES_KEY = "referral_rules";
 
 /** The main account's membership ID: it heads the foundation, so it is number one. */
 export const MAIN_DEVOTEE_ID = "SJ-0001";
+/**
+ * A person's membership ID as their card shows it: "SJ-2026-00042" (the year they joined and their membership number), and
+ * SJ-0001 for the main account. No number, no membership ID (the admin's own account has none). `row` has id, member_no and
+ * created_at.
+ */
+export function membershipIdOf(row, mainId) {
+  if (mainId && row.id === mainId) return MAIN_DEVOTEE_ID;
+  return row.member_no ? `SJ-${new Date(row.created_at).getFullYear()}-${String(row.member_no).padStart(5, "0")}` : null;
+}
 
 /** The main account's id, for showing its membership ID (null when it cannot be read). */
 export async function mainAccountIdNow() {

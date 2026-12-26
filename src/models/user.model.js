@@ -238,12 +238,14 @@ export const UserModel = {
   /** Admin user-management list — every non-deleted account. */
   async list() {
     const rows = await sql`
-      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, last_login_at, created_at
+      SELECT id, full_name, email, mobile, role, is_verified, verified_at, email_verified_at, mobile_verified_at, is_blocked, location, avatar_url, last_login_at, created_at,
+             member_no, card_code
       FROM users
       WHERE deleted_at IS NULL
       ORDER BY created_at DESC
     `;
-    return rows.map(toUser);
+    // the membership number and card code: what their membership ID is made from (see membershipIdOf)
+    return rows.map((r) => ({ ...toUser(r), memberNo: r.member_no ?? null, cardCode: r.card_code ?? null }));
   },
 
   async setBlocked(id, isBlocked) {

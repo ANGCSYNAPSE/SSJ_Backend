@@ -351,6 +351,23 @@ export function passwordResetEmail({ fullName, resetUrl, minutes }) {
   };
 }
 
+/** Tells a member that their membership ID was renumbered (the card shows the new one straight away). */
+export function membershipIdChangedEmail({ fullName, oldId, newId }) {
+  const line = `Your Shyam Jagat Foundation membership ID is now ${newId} (it was ${oldId}). Your membership card already shows the new ID. Nothing else about your account has changed.`;
+  return {
+    subject: "Your membership ID has changed",
+    text: `Hi ${fullName},\n\n${line}\n\nJai Shri Shyam 🙏`,
+    html: layout({
+      preheader: `Your membership ID is now ${newId}`,
+      title: "Your membership ID has changed",
+      bodyHtml: `
+        <p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#595656;text-align:center;">Hi ${esc(fullName)},</p>
+        <p style="margin:0 0 14px 0;padding:14px;background:#fff7ea;border:1px solid #f0d9ad;border-radius:10px;font-size:22px;font-weight:bold;letter-spacing:1px;color:#6b1f1f;text-align:center;font-family:Consolas,Menlo,monospace;">${esc(newId)}</p>
+        <p style="margin:0;font-size:14px;line-height:1.6;color:#595656;text-align:center;">${esc(line)}</p>`,
+    }),
+  };
+}
+
 /** Tells the owner of an account that its sign-in details just changed, so a change they did not make is noticed. */
 export function securityNoticeEmail({ fullName, what, detail }) {
   return {

@@ -1,7 +1,7 @@
 import nodemailer from "nodemailer";
 import { env, isProduction } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
-import { contactMessageEmail, donationReceiptEmail, passwordResetCodeEmail, passwordResetEmail, paymentReceiptEmail, refundEmail, securityNoticeEmail, signInCodeEmail, signupOtpEmail, volunteerWelcomeEmail, welcomeEmail } from "./mailTemplates.js";
+import { contactMessageEmail, donationReceiptEmail, passwordResetCodeEmail, passwordResetEmail, paymentReceiptEmail, refundEmail, membershipIdChangedEmail, securityNoticeEmail, signInCodeEmail, signupOtpEmail, volunteerWelcomeEmail, welcomeEmail } from "./mailTemplates.js";
 
 /** Test mode only: every email "sent" during a test run. */
 export const mailOutbox = [];
@@ -90,6 +90,11 @@ export async function sendWelcomeEmail({ to, fullName, paid, balance, receipt })
 export async function sendVolunteerWelcomeEmail({ to, fullName }) {
   const mail = volunteerWelcomeEmail({ fullName, siteUrl: env.siteUrl });
   await deliver({ to, ...mail }, {});
+}
+
+/** A member's membership ID was renumbered. */
+export async function sendMembershipIdChangedEmail({ to, fullName, oldId, newId }) {
+  await deliver({ to, ...membershipIdChangedEmail({ fullName, oldId, newId }) }, {});
 }
 
 /** A heads-up to the account's email that its email or password changed. Failure to send never blocks the change. */
