@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LEGACY_RANK_TIERS, RANK_TIERS } from "../config/ranks.js";
 
 const points = z.number().int().min(0).max(100_000);
 
@@ -63,8 +64,9 @@ export const milestonesSchema = z
             id: z.string().uuid().optional(),
             level: z.number().int().min(1).max(1000),
             name: z.string().trim().min(1, "Name every milestone.").max(80),
-            // a rank's metal and step (3 is the first step in a metal, 1 the last); none for a plain milestone
-            tier: z.enum(["bronze", "silver", "gold", "platinum", "diamond", "crown", "arc"]).nullable().optional(),
+            // the rank (Star … Crown Ambassador; the earlier ladder's metals still read); none for a plain milestone
+            tier: z.enum([...new Set([...RANK_TIERS, ...LEGACY_RANK_TIERS])]).nullable().optional(),
+            // a step within the earlier ladder's metal (3, 2, 1); the new ranks have none
             division: z.number().int().min(1).max(3).nullable().optional(),
             target: z.number().int().min(1).max(10_000_000),
             points,

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const { rankLadder, RANK_TIERS } = await import("../../src/services/referrals.service.js");
+const { rankLadder, RANK_TIERS, LEGACY_RANK_TIERS } = await import("../../src/services/referrals.service.js");
 
 /** The standard ladder, as the migration seeds it. */
 const seeded = [...readFileSync(new URL("../../src/db/migrations/074_referral_ranks.sql", import.meta.url), "utf8").matchAll(/\((\d+), '([^']+)', '(\w+)', (\d), (\d+)\)/g)].map(
@@ -11,10 +11,10 @@ const seeded = [...readFileSync(new URL("../../src/db/migrations/074_referral_ra
 );
 const reachedAt = (size, seen = true) => seeded.map((s) => ({ ...s, achievedAt: s.target <= size ? "2026-12-01" : null, seenAt: s.target <= size && seen ? "2026-12-01" : null }));
 
-describe("the standard ranks", () => {
+describe("the earlier ladder (seven metals, three steps)", () => {
   it("has seven metals of three steps, 3 before 2 before 1, with rising targets", () => {
     assert.equal(seeded.length, 21);
-    assert.deepEqual([...new Set(seeded.map((s) => s.tier))], RANK_TIERS);
+    assert.deepEqual([...new Set(seeded.map((s) => s.tier))], LEGACY_RANK_TIERS);
     seeded.forEach((s, i) => {
       assert.equal(s.division, 3 - (i % 3));
       if (i) assert.ok(s.target > seeded[i - 1].target);
@@ -59,5 +59,33 @@ describe("rankLadder", () => {
     const { rank, next } = rankLadder(steps, 3);
     assert.equal(rank.name, "Bronze 1");
     assert.equal(next.name, "Silver 2");
+  });
+});
+
+describe("the twenty ranks", () => {
+  const ladder = RANK_TIERS.map((tier, i) => ({ level: i + 1, name: tier, tier, division: null, target: [1, 2, 6, 11, 26][i] ?? 26 * 2 ** (i - 4), points: 0 }));
+
+  it("are twenty different ranks, Star first and Crown Ambassador last, each fitting the tier column", () => {
+    assert.equal(RANK_TIERS.length, 20);
+    assert.equal(new Set(RANK_TIERS).size, 20);
+    assert.equal(RANK_TIERS[0], "star");
+    assert.equal(RANK_TIERS.at(-1), "crown_ambassador");
+    for (const t of RANK_TIERS) assert.ok(t.length <= 20, t);
+  });
+
+  it("climbs one rank at a time, with no step inside a rank", () => {
+    const at = (size) => {
+      const steps = ladder.map((s) => ({ ...s, achievedAt: s.target <= size ? "2026-12-01" : null, seenAt: "2026-12-01" }));
+      return rankLadder(steps, size);
+    };
+    assert.equal(at(0).rank, null);
+    assert.equal(at(0).next.tier, "star");
+    assert.equal(at(1).rank.tier, "star");
+    assert.equal(at(1).rank.division, null);
+    assert.equal(at(2).rank.tier, "super_star");
+    assert.equal(at(6).rank.tier, "bronze");
+    assert.equal(at(6).next.needed, 5);
+    assert.equal(at(10_000_000).rank.tier, "crown_ambassador");
+    assert.equal(at(10_000_000).next, null);
   });
 });

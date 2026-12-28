@@ -227,3 +227,20 @@ export async function getMoneyDays() {
   });
   return rows?.map((r) => ({ date: r.date, seva: Math.round(r.seva), membership: Math.round(r.membership), registration: Math.round(r.registration) })) ?? null;
 }
+
+/**
+ * New accounts day by day (India time) over the last 24 months, oldest first: only the days with sign-ups are listed. The
+ * admin shows today's count and adds them up for any time it charts.
+ */
+export async function getSignupDays() {
+  const rows = await sql(`
+    SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS date, COUNT(*)::int AS count
+      FROM users
+     WHERE deleted_at IS NULL AND role <> 'admin'
+       AND created_at >= date_trunc('month', NOW() AT TIME ZONE 'Asia/Kolkata') - INTERVAL '23 months'
+     GROUP BY 1 ORDER BY 1`).catch((error) => {
+    if (error?.code === "42P01" || error?.code === "42703") return null;
+    throw error;
+  });
+  return rows?.map((r) => ({ date: r.date, count: Number(r.count) })) ?? null;
+}

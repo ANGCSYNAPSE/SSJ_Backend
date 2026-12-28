@@ -138,7 +138,7 @@ export const NotificationModel = {
   },
 
   /** What an admin has sent to one user, newest first. */
-  async listForUser(userId, limit = 50) {
+  async listForUser(userId, limit = 200) {
     const rows = await sql(`SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`, [userId, limit]);
     return rows.map(toNotification);
   },

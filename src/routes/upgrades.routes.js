@@ -14,9 +14,10 @@ import {
   upgradePaySchema,
   upgradeRecordSchema,
   upgradeRequestSchema,
+  upgradeReviewSchema,
   upgradeVerifySchema,
 } from "../validators/upgrades.validator.js";
-import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevels, recordOffline, request, saveLevels, seatsFor, skipPayment, verify } from "../services/upgrades.service.js";
+import { accept, adminList, approve, cancel, decline, myUpgrades, pay, readLevels, recordOffline, request, saveLevels, seatsFor, setUnderReview, skipPayment, verify } from "../services/upgrades.service.js";
 import { personDetails } from "../services/places.service.js";
 
 /**
@@ -199,6 +200,15 @@ adminUpgradesRouter.post(
       message: row.status === "approved" ? `Approved with no fee. They are now a ${row.levelName}.` : `Approved. They were asked to pay ₹${row.amount.toLocaleString("en-IN")}.`,
       data: row,
     });
+  }),
+);
+
+adminUpgradesRouter.post(
+  "/:id/review",
+  validate(upgradeReviewSchema),
+  asyncHandler(async (req, res) => {
+    const row = await setUnderReview(idOf(req), req.user.id, req.validated.underReview);
+    sendSuccess(res, { message: req.validated.underReview ? "Marked as under review. The devotee was told." : "No longer marked as under review.", data: row });
   }),
 );
 

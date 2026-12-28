@@ -270,7 +270,7 @@ adminReferralsRouter.get(
       throw error;
     });
     sendSuccess(res, {
-      data: rows.map((m) => ({ id: m.id, level: m.level, name: m.name, tier: m.tier ?? null, division: m.division ?? null, target: m.target, points: m.points, benefits: m.benefits ?? null, isActive: m.is_active, achieved: m.achieved })),
+      data: rows.map((m) => ({ id: m.id, level: m.level, name: m.name, tier: m.tier ?? null, division: m.division ?? null, target: m.target, points: m.points, benefits: m.benefits ?? null, isActive: m.is_active, achieved: m.achieved, retired: Boolean(m.retired) })),
     });
   }),
 );
@@ -282,7 +282,7 @@ adminReferralsRouter.put(
     const { milestones, awarded } = await saveMilestones(req.validated.milestones, req.user.id).catch(needsUpdate);
     sendSuccess(res, {
       message: awarded ? `Saved. ${awarded} milestones were reached under the new targets.` : "Saved.",
-      data: milestones.map((m) => ({ id: m.id, level: m.level, name: m.name, tier: m.tier ?? null, division: m.division ?? null, target: m.target, points: m.points, benefits: m.benefits ?? null, isActive: m.is_active, achieved: m.achieved })),
+      data: milestones.map((m) => ({ id: m.id, level: m.level, name: m.name, tier: m.tier ?? null, division: m.division ?? null, target: m.target, points: m.points, benefits: m.benefits ?? null, isActive: m.is_active, achieved: m.achieved, retired: Boolean(m.retired) })),
     });
   }),
 );

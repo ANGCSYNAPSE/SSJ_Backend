@@ -165,6 +165,8 @@ const publicRow = (row) => {
     area: r.area,
     note: r.note,
     application: r.application ?? null,
+    // the team has marked a new request as being looked at: the person sees "Under review"
+    underReviewAt: r.application?.underReviewAt ?? null,
     price: r.price,
     credit: r.credit,
     amount: r.amount,
@@ -692,6 +694,33 @@ export async function adminList({ status = null, limit = 100 } = {}) {
       failureReason: r.failure_reason,
     })),
   };
+}
+
+/**
+ * The team marks a new request as under review (or takes the mark off), so the person can see it is being looked at. The mark
+ * is kept with the request's answers (no new column); the person is told when it is put on.
+ */
+export async function setUnderReview(id, adminId, on) {
+  const [row] = await sql(
+    `UPDATE member_upgrades
+        SET application = CASE WHEN $2::boolean THEN COALESCE(application, '{}'::jsonb) || jsonb_build_object('underReviewAt', NOW())
+                               ELSE COALESCE(application, '{}'::jsonb) - 'underReviewAt' END
+      WHERE id = $1 AND status = 'requested' RETURNING *`,
+    [id, on],
+  );
+  if (!row) throw ApiError.badRequest("Only a new request can be marked as under review.");
+  await audit(adminId, on ? "upgrade.review" : "upgrade.review_off", row.id, { user: row.user_id });
+  if (on) {
+    await NotificationModel.notify(row.user_id, {
+      kind: "info",
+      category: "system",
+      title: "Your Join Team request is under review",
+      message: `Our team is looking at your request to serve as ${postOf(row)}. We will let you know soon.`,
+      link: "/profile#upgrade",
+      dedupeKey: `upgrade-review:${row.id}`,
+    }).catch(() => {});
+  }
+  return publicRow(row);
 }
 
 /** The team says yes: only now does the person's level change. */

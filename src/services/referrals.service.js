@@ -529,7 +529,7 @@ async function milestonesFor(userId, size) {
   const rows = await sql(
     `SELECT m.id, m.level, m.name, m.tier, m.division, m.target, m.points, m.benefits, a.achieved_at
        FROM referral_milestones m LEFT JOIN referral_achievements a ON a.milestone_id = m.id AND a.user_id = $1
-      WHERE m.is_active OR a.id IS NOT NULL
+      WHERE (m.is_active OR a.id IS NOT NULL) AND ${IN_LADDER("m")}
       ORDER BY m.level`,
     [userId],
   );
@@ -547,10 +547,17 @@ async function milestonesFor(userId, size) {
   }));
 }
 
-/* ───────── Ranks: the milestones that carry a metal (Bronze 3 … Arc 1) ───────── */
+/* ───────── Ranks: the milestones that carry a rank (Star … Crown Ambassador) ───────── */
 
-/** The metals, lowest first. */
-export const RANK_TIERS = ["bronze", "silver", "gold", "platinum", "diamond", "crown", "arc"];
+export { RANK_TIERS, LEGACY_RANK_TIERS } from "../config/ranks.js";
+
+/**
+ * Which rank rows count, for milestone `m`: once the new ladder exists (ranks with no step), only those; the earlier ladder's
+ * steps (Bronze 3 … Arc 1, which carry a step) are retired then, kept only as history. Until then, the earlier ladder counts.
+ * Plain milestones (no rank) always count.
+ */
+const IN_LADDER = (m) =>
+  `(${m}.tier IS NULL OR ${m}.division IS NULL OR NOT EXISTS (SELECT 1 FROM referral_milestones nl WHERE nl.tier IS NOT NULL AND nl.division IS NULL))`;
 
 /** What anyone may see of a rank. */
 const publicRank = (m) => (m ? { name: m.name, tier: m.tier, division: m.division ?? null } : null);
@@ -584,7 +591,7 @@ export async function myRank(userId) {
   const rows = await sql(
     `SELECT m.level, m.name, m.tier, m.division, m.target, m.points, m.benefits, m.is_active, a.achieved_at, a.seen_at
        FROM referral_milestones m LEFT JOIN referral_achievements a ON a.milestone_id = m.id AND a.user_id = $1
-      WHERE m.tier IS NOT NULL AND (m.is_active OR a.id IS NOT NULL)
+      WHERE m.tier IS NOT NULL AND (m.is_active OR a.id IS NOT NULL) AND ${IN_LADDER("m")}
       ORDER BY m.level`,
     [userId],
   );
@@ -615,7 +622,7 @@ export async function ranksOf(userIds) {
   const rows = await sql(
     `SELECT DISTINCT ON (a.user_id) a.user_id, m.name, m.tier, m.division
        FROM referral_achievements a JOIN referral_milestones m ON m.id = a.milestone_id
-      WHERE a.user_id = ANY($1::uuid[]) AND m.tier IS NOT NULL
+      WHERE a.user_id = ANY($1::uuid[]) AND m.tier IS NOT NULL AND ${IN_LADDER("m")}
       ORDER BY a.user_id, m.level DESC`,
     [ids],
   ).catch((error) => {
@@ -1000,9 +1007,11 @@ export async function reverse(entryId, reason, adminId) {
 
 /* ───────── Milestones ───────── */
 
+/** Every milestone, for the admin. `retired`: a step of the earlier ladder, now that the new ranks are in place (history only). */
 export async function listMilestones() {
   return sql(
-    `SELECT m.*, (SELECT COUNT(*)::int FROM referral_achievements a WHERE a.milestone_id = m.id) AS achieved
+    `SELECT m.*, (SELECT COUNT(*)::int FROM referral_achievements a WHERE a.milestone_id = m.id) AS achieved,
+            NOT ${IN_LADDER("m")} AS retired
        FROM referral_milestones m ORDER BY m.level`,
   );
 }
