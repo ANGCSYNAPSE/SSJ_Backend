@@ -6,7 +6,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import { validate, validateQuery } from "../middleware/validate.js";
-import { setVerified } from "../services/verification.service.js";
+import { APPLIED, setVerified } from "../services/verification.service.js";
 
 /** Account verification by an admin. Mounted at /api/v1/admin/verification (admin only). */
 export const adminVerificationRouter = Router();
@@ -21,14 +21,6 @@ const listQuery = z.object({
 const oneSchema = z.object({ verified: z.boolean() });
 const bulkSchema = z.object({ userIds: z.array(z.string().uuid()).min(1).max(200), verified: z.boolean() });
 
-/**
- * Only people who applied for something need the admin's check: a registration as an artist, musician, dancer, temple,
- * dharamshala or mandal, or a request to help at an event as a volunteer or artist (not one they cancelled). An ordinary user
- * is not listed. Someone already verified stays listed, so the mark can still be taken away.
- */
-const APPLIED = `(EXISTS (SELECT 1 FROM all_registrations r WHERE r.user_id = u.id)
-  OR EXISTS (SELECT 1 FROM event_registrations er WHERE er.user_id = u.id AND er.role IN ('volunteer', 'artist') AND er.status <> 'cancelled'))`;
-
 const PAID = "(SELECT COALESCE(SUM(p.net_amount_in_rupees), 0) FROM registration_payments p WHERE p.user_id = u.id AND p.status = 'paid')";
 
 const ITEM_SELECT = `SELECT u.id, u.role, u.full_name, u.email, u.mobile, u.location, u.is_verified, u.is_blocked, u.verified_at, u.email_verified_at, u.mobile_verified_at, (u.google_sub IS NOT NULL) AS google_linked, u.created_at,
@@ -38,6 +30,8 @@ const ITEM_SELECT = `SELECT u.id, u.role, u.full_name, u.email, u.mobile, u.loca
               COALESCE((SELECT json_agg(json_build_object('event', e.title, 'role', er.role, 'status', er.status) ORDER BY er.created_at DESC)
                           FROM event_registrations er JOIN events e ON e.id = er.event_id
                          WHERE er.user_id = u.id AND er.role IN ('volunteer', 'artist') AND er.status <> 'cancelled'), '[]'::json) AS event_applications,
+              COALESCE((SELECT json_agg(json_build_object('level', mu.level_name, 'designation', mu.designation, 'status', mu.status) ORDER BY mu.created_at DESC)
+                          FROM member_upgrades mu WHERE mu.user_id = u.id AND mu.status NOT IN ('rejected', 'cancelled')), '[]'::json) AS team_requests,
               vb.full_name AS verified_by
          FROM users u LEFT JOIN users vb ON vb.id = u.verified_by`;
 
@@ -60,6 +54,7 @@ const toItem = (row) => ({
   paid: Number(row.paid),
   registrations: row.registrations,
   eventApplications: row.event_applications ?? [],
+  teamRequests: row.team_requests ?? [],
 });
 
 /**
@@ -96,7 +91,7 @@ adminVerificationRouter.get(
     const { status, q, page, pageSize } = req.validatedQuery;
     const { total: feeTotal, minimum } = await getRegistrationFee();
 
-    const base = ["u.deleted_at IS NULL", "u.role <> 'admin'", `(${APPLIED} OR u.is_verified)`];
+    const base = ["u.deleted_at IS NULL", "u.role <> 'admin'", APPLIED];
     const params = [];
     const add = (value) => {
       params.push(value);

@@ -40,3 +40,11 @@ export async function setVerified(userIds, verified, adminId) {
   );
   return changed;
 }
+
+/**
+ * Who needs the admin's check: only people who applied for something more than a devotee account, a role (artist, temple,
+ * mandal ...) through "Upgrade profile", or a place in the team through "Join Team" (not one declined or cancelled). An
+ * ordinary devotee is never listed. `u` is the users row.
+ */
+export const APPLIED = `(EXISTS (SELECT 1 FROM all_registrations r WHERE r.user_id = u.id)
+  OR EXISTS (SELECT 1 FROM member_upgrades mu WHERE mu.user_id = u.id AND mu.status NOT IN ('rejected', 'cancelled')))`;

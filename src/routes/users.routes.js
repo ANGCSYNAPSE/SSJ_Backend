@@ -15,7 +15,7 @@ import { setVerified } from "../services/verification.service.js";
 import { RefreshTokens } from "../models/refreshToken.model.js";
 import { forgetAccount } from "../middleware/accountStatus.js";
 import { mainAccountIdNow, membershipIdOf, welcomeToNetwork } from "../services/referrals.service.js";
-import { pendingMembershipEmails, sendPendingMembershipEmails } from "../services/membershipEmails.service.js";
+import { pendingMembershipEmails, sendPendingMembershipEmails, tellEveryoneMembershipId } from "../services/membershipEmails.service.js";
 import { bulkDeleteSchema, changeRoleSchema, createUserSchema, updateUserSchema } from "../validators/users.validator.js";
 
 /**
@@ -172,6 +172,13 @@ adminUsersRouter.get(
   "/membership-id-emails",
   ...requireAdmin,
   asyncHandler(async (_req, res) => sendSuccess(res, { data: await pendingMembershipEmails() })),
+);
+
+// everyone with a membership ID: a notification now, and an email each for "Send emails" (nobody twice)
+adminUsersRouter.post(
+  "/membership-id-emails/tell-everyone",
+  ...requireAdmin,
+  asyncHandler(async (req, res) => sendSuccess(res, { data: await tellEveryoneMembershipId(req.user.id) })),
 );
 
 adminUsersRouter.post(

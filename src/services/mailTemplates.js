@@ -352,18 +352,21 @@ export function passwordResetEmail({ fullName, resetUrl, minutes }) {
 }
 
 /** Tells a member that their membership ID was renumbered (the card shows the new one straight away). */
-export function membershipIdChangedEmail({ fullName, oldId, newId }) {
-  const line = `Your Shyam Jagat Foundation membership ID is now ${newId} (it was ${oldId}). Your membership card already shows the new ID. Nothing else about your account has changed.`;
+export function membershipIdChangedEmail({ fullName, oldId, newId, siteUrl }) {
+  const was = oldId ? ` (it was ${oldId})` : "";
+  const line = `Your Shyam Jagat Foundation membership ID has been updated to ${newId}${was}. Your new membership card is ready: download it from your profile.`;
+  const cardUrl = siteUrl ? `${siteUrl}/profile#my-card` : null;
   return {
-    subject: "Your membership ID has changed",
-    text: `Hi ${fullName},\n\n${line}\n\nJai Shri Shyam 🙏`,
+    subject: "Your membership ID has been updated",
+    text: `Hi ${fullName},\n\n${line}${cardUrl ? `\n\nDownload your card: ${cardUrl}` : ""}\n\nJai Shri Shyam 🙏`,
     html: layout({
       preheader: `Your membership ID is now ${newId}`,
-      title: "Your membership ID has changed",
+      title: "Your membership ID has been updated",
       bodyHtml: `
         <p style="margin:0 0 14px 0;font-size:15px;line-height:1.6;color:#595656;text-align:center;">Hi ${esc(fullName)},</p>
         <p style="margin:0 0 14px 0;padding:14px;background:#fff7ea;border:1px solid #f0d9ad;border-radius:10px;font-size:22px;font-weight:bold;letter-spacing:1px;color:#6b1f1f;text-align:center;font-family:Consolas,Menlo,monospace;">${esc(newId)}</p>
-        <p style="margin:0;font-size:14px;line-height:1.6;color:#595656;text-align:center;">${esc(line)}</p>`,
+        <p style="margin:0;font-size:14px;line-height:1.6;color:#595656;text-align:center;">${esc(line)}</p>
+        ${cardUrl ? `<p style="margin:22px 0 0;text-align:center;"><a href="${esc(cardUrl)}" style="display:inline-block;background:#e87722;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 28px;border-radius:10px;">Download my new card</a></p>` : ""}`,
     }),
   };
 }

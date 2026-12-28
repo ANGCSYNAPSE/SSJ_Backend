@@ -94,7 +94,7 @@ export async function sendVolunteerWelcomeEmail({ to, fullName }) {
 
 /** A member's membership ID was renumbered. */
 export async function sendMembershipIdChangedEmail({ to, fullName, oldId, newId }) {
-  await deliver({ to, ...membershipIdChangedEmail({ fullName, oldId, newId }) }, {});
+  await deliver({ to, ...membershipIdChangedEmail({ fullName, oldId, newId, siteUrl: env.siteUrl }) }, {});
 }
 
 /** A heads-up to the account's email that its email or password changed. Failure to send never blocks the change. */

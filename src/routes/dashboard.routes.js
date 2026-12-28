@@ -6,6 +6,7 @@ import { requireAdmin } from "../middleware/auth.js";
 import { getActivityFeed, getDashboardStats, getDonationTrends, getMoneyDays, getSignupDays } from "../services/dashboard.service.js";
 import { AWAITING_REVIEW, LIVE_REGISTRATIONS } from "../models/profile.model.js";
 import { waitingCount } from "../services/upgrades.service.js";
+import { APPLIED } from "../services/verification.service.js";
 
 /**
  * @openapi
@@ -56,7 +57,7 @@ dashboardRouter.get(
              FROM ${LIVE_REGISTRATIONS} WHERE ${AWAITING_REVIEW}`),
       sql(`SELECT COUNT(*)::int AS n FROM volunteers v JOIN users u ON u.id = v.user_id AND u.deleted_at IS NULL
             WHERE v.status = 'pending'`),
-      sql(`SELECT COUNT(*)::int AS n FROM users WHERE deleted_at IS NULL AND role <> 'admin' AND NOT is_verified AND NOT is_blocked`),
+      sql(`SELECT COUNT(*)::int AS n FROM users u WHERE u.deleted_at IS NULL AND u.role <> 'admin' AND NOT u.is_verified AND NOT u.is_blocked AND ${APPLIED}`),
       sql(`SELECT COUNT(*)::int AS n FROM contact_submissions WHERE NOT is_handled`),
       sql(`SELECT COUNT(*)::int AS n FROM gallery_items WHERE status = 'pending'`),
     ]);
