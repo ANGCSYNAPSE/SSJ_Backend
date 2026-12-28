@@ -50,20 +50,19 @@ export const APPLIED = `(EXISTS (SELECT 1 FROM all_registrations r WHERE r.user_
   OR EXISTS (SELECT 1 FROM member_upgrades mu WHERE mu.user_id = u.id AND mu.status NOT IN ('rejected', 'cancelled')))`;
 
 const ROLE_FORMS = `SELECT COUNT(*) FROM all_registrations r JOIN users u ON u.id = r.user_id AND u.deleted_at IS NULL WHERE r.status = 'pending'`;
-const TEAM_REQUESTS = `SELECT COUNT(*) FROM member_upgrades mu JOIN users u ON u.id = mu.user_id AND u.deleted_at IS NULL WHERE mu.status IN ('requested', 'pending_approval')`;
 const CUSTOM_ROLES = `SELECT COUNT(*) FROM custom_role_requests c JOIN users u ON u.id = c.user_id AND u.deleted_at IS NULL WHERE c.status = 'pending'`;
 
 /**
- * What waits on the Verification page: role forms from "Upgrade profile", custom roles, and Join Team requests (new, or paid
- * and waiting for approval). Accounts themselves need no checking. Before migration 082 there are no custom roles yet.
+ * What waits on the Verification page: role forms from "Upgrade profile" and custom roles. Join Team requests are counted on
+ * Membership upgrades; accounts themselves need no checking. Before migration 082 there are no custom roles yet.
  */
 export async function waitingRequests() {
   try {
-    const [row] = await sql(`SELECT ((${ROLE_FORMS}) + (${TEAM_REQUESTS}) + (${CUSTOM_ROLES}))::int AS n`);
+    const [row] = await sql(`SELECT ((${ROLE_FORMS}) + (${CUSTOM_ROLES}))::int AS n`);
     return row?.n ?? 0;
   } catch (error) {
     if (error?.code !== "42P01") throw error;
-    const [row] = await sql(`SELECT ((${ROLE_FORMS}) + (${TEAM_REQUESTS}))::int AS n`);
+    const [row] = await sql(`SELECT (${ROLE_FORMS})::int AS n`);
     return row?.n ?? 0;
   }
 }

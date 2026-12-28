@@ -57,7 +57,7 @@ dashboardRouter.get(
              FROM ${LIVE_REGISTRATIONS} WHERE ${AWAITING_REVIEW}`),
       sql(`SELECT COUNT(*)::int AS n FROM volunteers v JOIN users u ON u.id = v.user_id AND u.deleted_at IS NULL
             WHERE v.status = 'pending'`),
-      // the Verification page: role forms, custom roles and Join Team requests waiting (accounts need no check)
+      // the Verification page: role forms and custom roles waiting (Join Team is counted on Membership upgrades)
       waitingRequests().then((n) => [{ n }]),
       sql(`SELECT COUNT(*)::int AS n FROM contact_submissions WHERE NOT is_handled`),
       sql(`SELECT COUNT(*)::int AS n FROM gallery_items WHERE status = 'pending'`),
