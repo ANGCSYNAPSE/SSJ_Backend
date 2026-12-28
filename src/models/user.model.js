@@ -97,7 +97,7 @@ export const UserModel = {
     role = ROLES.DEVOTEE,
     location = null,
     avatarUrl = null,
-    isVerified = false,
+    isVerified = true,
     isBlocked = false,
   }) {
     const [row] = await sql`

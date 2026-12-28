@@ -2,6 +2,7 @@ import { Router } from "express";
 import { sql } from "../config/database.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
+import { waitingRequests } from "../services/verification.service.js";
 import { AWAITING_REVIEW, LIVE_REGISTRATIONS } from "../models/profile.model.js";
 
 /** What happened on the website lately, for the admin's bell. Mounted at /api/v1/admin/activity (admin only). */
@@ -23,9 +24,10 @@ adminActivityRouter.get(
   asyncHandler(async (_req, res) => {
     const [attention] = await sql(
       `SELECT (SELECT COUNT(*)::int FROM ${LIVE_REGISTRATIONS} WHERE ${AWAITING_REVIEW}) AS registrations,
-              (SELECT COUNT(*)::int FROM users WHERE deleted_at IS NULL AND role <> 'admin' AND is_verified = FALSE AND is_blocked = FALSE) AS unverified,
               (SELECT COUNT(*)::int FROM contact_submissions WHERE is_handled = FALSE) AS messages`,
     );
+    // "unverified" (the name kept for the admin app) is now what waits on the Verification page: accounts need no check
+    attention.unverified = await waitingRequests();
 
     // A first payment lands within minutes of the signup it created; only later payments are news of their own.
     const rows = await sql(
