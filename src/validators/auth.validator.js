@@ -47,8 +47,9 @@ export const signupSchema = z
     // "Become a Member" checkbox on the plain sign-up path.
     becomeMember: z.boolean().optional().default(false),
     // Set when the person is registering as an artist, temple, etc. The
-    // category's own fields travel in `profile` and are validated below.
-    category: z.enum([...CATEGORY_KEYS, "volunteer"]).optional(),
+    // category's own fields travel in `profile` and are validated below. There is no volunteer registration: volunteering is
+    // per event (a person applies to help at an event).
+    category: z.enum(CATEGORY_KEYS).optional(),
     profile: z.record(z.unknown()).optional(),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -58,12 +59,6 @@ export const signupSchema = z
   .transform((data, ctx) => {
     if (!data.category) {
       const { profile: _ignored, ...rest } = data;
-      return rest;
-    }
-
-    // A volunteer's details come in the second step of the form (checked there), not with the account.
-    if (data.category === "volunteer") {
-      const { profile: _later, ...rest } = data;
       return rest;
     }
 

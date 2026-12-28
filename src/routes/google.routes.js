@@ -27,7 +27,7 @@ const startSchema = z.object({
   acceptTerms: z.literal(true, { errorMap: () => ({ message: "Please accept the Terms of Service to continue." }) }),
   referralCode: z.string().trim().max(20).optional(),
   /** How they chose to join: a role, or null for an ordinary member. */
-  category: z.enum(["artist", "dancer", "musician", "temple", "dharamshala", "mandal", "volunteer"]).nullable().optional(),
+  category: z.enum(["artist", "dancer", "musician", "temple", "dharamshala", "mandal"]).nullable().optional(),
 });
 
 const sessionContext = (req) => ({ ip: req.ip, userAgent: req.headers["user-agent"] });

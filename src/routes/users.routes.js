@@ -15,6 +15,7 @@ import { setVerified } from "../services/verification.service.js";
 import { RefreshTokens } from "../models/refreshToken.model.js";
 import { forgetAccount } from "../middleware/accountStatus.js";
 import { mainAccountIdNow, membershipIdOf, welcomeToNetwork } from "../services/referrals.service.js";
+import { pendingMembershipEmails, sendPendingMembershipEmails } from "../services/membershipEmails.service.js";
 import { bulkDeleteSchema, changeRoleSchema, createUserSchema, updateUserSchema } from "../validators/users.validator.js";
 
 /**
@@ -164,6 +165,19 @@ adminUsersRouter.get(
     const offset = Math.max(Number(req.query.offset) || 0, 0);
     sendSuccess(res, { data: await UserModel.listDeletedDesignated({ q, limit, offset }) });
   }),
+);
+
+/** Emails still owed to members whose membership ID was renumbered: how many, and sending the next few. */
+adminUsersRouter.get(
+  "/membership-id-emails",
+  ...requireAdmin,
+  asyncHandler(async (_req, res) => sendSuccess(res, { data: await pendingMembershipEmails() })),
+);
+
+adminUsersRouter.post(
+  "/membership-id-emails/send",
+  ...requireAdmin,
+  asyncHandler(async (req, res) => sendSuccess(res, { data: await sendPendingMembershipEmails(req.user.id) })),
 );
 
 adminUsersRouter.get(
