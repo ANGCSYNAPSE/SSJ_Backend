@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { rangeOk, SEVA_SLOTS, timeWords } from "../../src/services/sevaSchedule.service.js";
-import { createDonationOrderSchema, scheduleSevaSchema } from "../../src/validators/donations.validator.js";
+import { createDonationOrderSchema, scheduleSevaSchema, sevaSlotsSchema } from "../../src/validators/donations.validator.js";
 
 describe("seva times", () => {
   it("accepts a range whose start is before its end", () => {
@@ -25,5 +25,13 @@ describe("seva times", () => {
     assert.equal(createDonationOrderSchema.safeParse({ ...base, preferredTime: "evening" }).success, false);
     assert.equal(scheduleSevaSchema.safeParse({ date: "2027-01-06", time: "10:30-11:15" }).success, true);
     assert.equal(scheduleSevaSchema.safeParse({ date: "2027-01-06", time: "11:15-10:30" }).success, false);
+  });
+
+  it("takes the team's slots, with no two at the same time", () => {
+    const ok = sevaSlotsSchema.safeParse({ slots: [{ time: "07:00-08:30", label: "Bhog", capacity: 5 }] });
+    assert.equal(ok.success, true);
+    assert.equal(sevaSlotsSchema.safeParse({ slots: [{ time: "07:00-08:30" }, { time: "07:00-08:30" }] }).success, false);
+    assert.equal(sevaSlotsSchema.safeParse({ slots: [{ time: "09:00-08:00" }] }).success, false);
+    assert.equal(sevaSlotsSchema.safeParse({ slots: [] }).success, true);
   });
 });

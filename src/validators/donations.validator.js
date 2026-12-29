@@ -183,3 +183,20 @@ export const sevaCardSchema = z
       if (card[field] === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
     }
   });
+
+/** The team's time slots for one seva (or "default"): at most 12, each a range with a short name and a limit (0 = none). */
+export const sevaSlotsKeySchema = z.string().trim().regex(/^(default|[a-z0-9-]{1,60})$/, "invalid seva");
+export const sevaSlotsSchema = z
+  .object({
+    slots: z
+      .array(
+        z.object({
+          time: timeRange,
+          label: z.string().trim().max(40, "Keep the name within 40 letters.").default(""),
+          capacity: z.coerce.number().int().min(0).max(10000).default(0),
+        }),
+      )
+      .max(12, "At most 12 slots.")
+      .refine((list) => new Set(list.map((s) => s.time)).size === list.length, "Two slots have the same time."),
+  })
+  .strict();

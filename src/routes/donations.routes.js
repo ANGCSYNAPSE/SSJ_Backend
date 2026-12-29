@@ -15,8 +15,8 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { validate, validateQuery } from "../middleware/validate.js";
 import { DonationModel } from "../models/donation.model.js";
 import { getSevaChanges, saveSevaChange } from "../models/sevaCatalogue.model.js";
-import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, scheduleSevaSchema, sevaCardSchema, sevaScheduleQuerySchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
-import { bookedDays, scheduleSeva, SEVA_SLOTS } from "../services/sevaSchedule.service.js";
+import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, scheduleSevaSchema, sevaCardSchema, sevaScheduleQuerySchema, sevaSlotsKeySchema, sevaSlotsSchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
+import { bookedDays, readSlots, saveSlots, scheduleSeva, slotsFor } from "../services/sevaSchedule.service.js";
 import { createRazorpayOrder, verifyPaymentSignature, verifyWebhookSignature } from "../services/razorpay.service.js";
 import { confirm as confirmPoints, planPayment, refund as refundPoints, release as releasePoints, reserve as reservePoints } from "../services/wallet.service.js";
 
@@ -262,7 +262,8 @@ donationsRouter.get(
   validateQuery(sevaScheduleQuerySchema),
   asyncHandler(async (req, res) => {
     const { seva, from, days } = req.validatedQuery;
-    sendSuccess(res, { data: { slots: SEVA_SLOTS, days: await bookedDays(seva, from, days) } });
+    const [slots, booked] = await Promise.all([slotsFor(seva), bookedDays(seva, from, days)]);
+    sendSuccess(res, { data: { slots, days: booked } });
   }),
 );
 
@@ -447,6 +448,21 @@ adminDonationsRouter.patch(
     );
     if (patch.userId && patch.userId !== donation.userId && updated.status === "paid") await tellOwner(updated);
     sendSuccess(res, { message: "Seva saved.", data: updated });
+  }),
+);
+
+/* The team's time slots: every seva's list, and saving one (an empty list for a seva goes back to the default). */
+adminDonationsRouter.get(
+  "/slots",
+  asyncHandler(async (_req, res) => sendSuccess(res, { data: await readSlots() })),
+);
+adminDonationsRouter.put(
+  "/slots/:seva",
+  validate(sevaSlotsSchema),
+  asyncHandler(async (req, res) => {
+    const key = sevaSlotsKeySchema.safeParse(req.params.seva);
+    if (!key.success) throw ApiError.badRequest("Unknown seva.");
+    sendSuccess(res, { message: "Time slots saved.", data: await saveSlots(key.data, req.validated.slots, req.user.id) });
   }),
 );
 
