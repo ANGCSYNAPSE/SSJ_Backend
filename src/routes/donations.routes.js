@@ -12,10 +12,11 @@ import { env } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendSuccess } from "../utils/apiResponse.js";
-import { validate } from "../middleware/validate.js";
+import { validate, validateQuery } from "../middleware/validate.js";
 import { DonationModel } from "../models/donation.model.js";
 import { getSevaChanges, saveSevaChange } from "../models/sevaCatalogue.model.js";
-import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, sevaCardSchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
+import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, scheduleSevaSchema, sevaCardSchema, sevaScheduleQuerySchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
+import { bookedDays, scheduleSeva, SEVA_SLOTS } from "../services/sevaSchedule.service.js";
 import { createRazorpayOrder, verifyPaymentSignature, verifyWebhookSignature } from "../services/razorpay.service.js";
 import { confirm as confirmPoints, planPayment, refund as refundPoints, release as releasePoints, reserve as reservePoints } from "../services/wallet.service.js";
 
@@ -174,7 +175,7 @@ donationsRouter.post(
   attachUserIfPresent,
   validate(createDonationOrderSchema),
   asyncHandler(async (req, res) => {
-    const { amount, points, cause, donorName, email, phone, anonymous, wantReceipt, sevaType, occasion, dedicatedTo, message, preferredDate, city, payMethod, instructions, gotra, attend, updates, witness, witnessTime, videoNumber } =
+    const { amount, points, cause, donorName, email, phone, anonymous, wantReceipt, sevaType, occasion, dedicatedTo, message, preferredDate, preferredTime, city, payMethod, instructions, gotra, attend, updates, witness, witnessTime, videoNumber } =
       req.validated;
 
     // Points: the discount is worked out here from the real balance, never taken from the browser.
@@ -196,7 +197,7 @@ donationsRouter.post(
     // Held until the payment finishes: spent if it succeeds, free again if it fails or is abandoned.
     if (plan) await reservePoints(req.user.id, "seva", order.id, plan);
 
-    const created = await DonationModel.create({
+    const row = {
       amountInRupees: charge,
       ...(plan ? { originalAmount: amount, pointsRedeemed: plan.points, pointsDiscount: plan.discount } : {}),
       cause,
@@ -221,10 +222,15 @@ donationsRouter.post(
       videoNumber,
       razorpayOrderId: order.id,
       status: "created",
-    }).catch(async (error) => {
-      if (plan) await releasePoints("seva", order.id);
-      throw error;
-    });
+    };
+    // the day and time asked for wait for the team (migration 084); before that migration the rest is still saved
+    const timing = preferredDate ? { preferredTime: preferredTime ?? "any", scheduleStatus: "requested" } : {};
+    const created = await DonationModel.create({ ...row, ...timing })
+      .catch((error) => (missingColumn(error) && preferredDate ? DonationModel.create(row) : Promise.reject(error)))
+      .catch(async (error) => {
+        if (plan) await releasePoints("seva", order.id);
+        throw error;
+      });
 
     // Someone signed in: the seva is theirs even if they typed another email. Never a reason to stop the payment.
     if (req.user) {
@@ -247,6 +253,16 @@ donationsRouter.post(
         payable: charge,
       },
     });
+  }),
+);
+
+/* What is booked for a seva over some days (counts only, never names), so a devotee can choose a day and time. */
+donationsRouter.get(
+  "/schedule",
+  validateQuery(sevaScheduleQuerySchema),
+  asyncHandler(async (req, res) => {
+    const { seva, from, days } = req.validatedQuery;
+    sendSuccess(res, { data: { slots: SEVA_SLOTS, days: await bookedDays(seva, from, days) } });
   }),
 );
 
@@ -431,6 +447,18 @@ adminDonationsRouter.patch(
     );
     if (patch.userId && patch.userId !== donation.userId && updated.status === "paid") await tellOwner(updated);
     sendSuccess(res, { message: "Seva saved.", data: updated });
+  }),
+);
+
+/* The team sets the day and time of a seva (any day and range, to balance the sevas) and approves it: the devotee is told. */
+adminDonationsRouter.post(
+  "/:id/schedule",
+  validate(scheduleSevaSchema),
+  asyncHandler(async (req, res) => {
+    const donation = await findSeva(req.params.id);
+    const { seva, told } = await scheduleSeva(donation.id, req.validated, req.user.id);
+    const how = [told.account && "in their account", told.email && "by email"].filter(Boolean).join(" and ");
+    sendSuccess(res, { message: how ? `Scheduled. They were told ${how}.` : "Scheduled. They have no account or email to tell.", data: seva });
   }),
 );
 

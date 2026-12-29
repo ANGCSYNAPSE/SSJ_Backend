@@ -1,7 +1,7 @@
 import nodemailer from "nodemailer";
 import { env, isProduction } from "../config/env.js";
 import { ApiError } from "../utils/ApiError.js";
-import { contactMessageEmail, donationReceiptEmail, passwordResetCodeEmail, passwordResetEmail, paymentReceiptEmail, refundEmail, membershipIdChangedEmail, securityNoticeEmail, signInCodeEmail, signupOtpEmail, volunteerWelcomeEmail, welcomeEmail } from "./mailTemplates.js";
+import { contactMessageEmail, donationReceiptEmail, passwordResetCodeEmail, passwordResetEmail, paymentReceiptEmail, refundEmail, membershipIdChangedEmail, sevaScheduledEmail, securityNoticeEmail, signInCodeEmail, signupOtpEmail, volunteerWelcomeEmail, welcomeEmail } from "./mailTemplates.js";
 
 /** Test mode only: every email "sent" during a test run. */
 export const mailOutbox = [];
@@ -101,4 +101,9 @@ export async function sendMembershipIdChangedEmail({ to, fullName, oldId, newId 
 export async function sendSecurityNoticeEmail({ to, fullName, what, detail }) {
   const mail = securityNoticeEmail({ fullName, what, detail });
   await deliver({ to, ...mail }, {});
+}
+
+/** The team set the day and time of a seva. */
+export async function sendSevaScheduledEmail({ to, donorName, cause, when, note }) {
+  await deliver({ to, ...sevaScheduledEmail({ donorName, cause, when, note, siteUrl: env.siteUrl }) }, {});
 }

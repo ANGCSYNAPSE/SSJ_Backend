@@ -23,6 +23,7 @@ import { VolunteerModel, toVolunteer } from "../models/volunteer.model.js";
 import { REQUIRED_FIELDS } from "../validators/profiles.validator.js";
 import { cleanLinks, socialLinksSchema } from "../validators/socialLinks.js";
 import { donationsOfUser, sevaReceiptNo } from "../services/seva.service.js";
+import { sevaDayOf } from "../services/sevaSchedule.service.js";
 import { isVolunteerOnly } from "../services/access.service.js";
 import { standingOfOne } from "../services/standing.service.js";
 import { clearTries, takeTry } from "../services/signInTries.service.js";
@@ -315,6 +316,8 @@ meRouter.get(
         reference: d.source === "manual" ? (d.reference ?? null) : (d.razorpayPaymentId ?? null),
         receiptNo: d.status === "paid" ? sevaReceiptNo(d.id) : null,
         date: d.paidAt ?? d.createdAt,
+        // the day and time of the seva: asked for, or set by the team
+        sevaDay: d.status === "paid" ? sevaDayOf(d) : null,
       })),
       ...upgrades.map((u) => {
         const amount = Number(u.payable);

@@ -1,5 +1,10 @@
 import { pointsField } from "./wallet.validator.js";
 import { z } from "zod";
+import { rangeOk } from "../services/sevaSchedule.service.js";
+
+const isoDay = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.");
+/** A time range, "12:00-15:00" (start before end). */
+const timeRange = z.string().trim().refine(rangeOk, "Choose a time range, e.g. 12:00-15:00.");
 
 /** Optional free text: blank becomes "not given". */
 const text = (max) =>
@@ -41,9 +46,27 @@ export const createDonationOrderSchema = z.object({
     .trim()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "preferredDate must be YYYY-MM-DD")
     .optional(),
+  // the time range they would like it done in, with preferredDate ("any" = whenever suits the team)
+  preferredTime: z.union([timeRange, z.literal("any")]).optional(),
   city: text(80),
   payMethod: z.enum(["any", "upi", "card", "netbanking", "wallet"]).optional(),
 });
+
+/** What is booked for a seva: from a day, for a number of days (at most about two months). */
+export const sevaScheduleQuerySchema = z.object({
+  seva: z.string().trim().regex(/^[a-z0-9-]{1,60}$/, "invalid seva"),
+  from: isoDay,
+  days: z.coerce.number().int().min(1).max(62).default(31),
+});
+
+/** The team sets the day and time of a seva, and approves it. */
+export const scheduleSevaSchema = z
+  .object({
+    date: isoDay,
+    time: timeRange,
+    note: z.string().trim().max(300).optional().transform((v) => v || undefined),
+  })
+  .strict();
 
 export const verifyDonationSchema = z.object({
   razorpay_order_id: z.string().min(1),

@@ -385,3 +385,26 @@ export function securityNoticeEmail({ fullName, what, detail }) {
     }),
   };
 }
+
+/** The team has set the day and time of a seva. */
+export function sevaScheduledEmail({ donorName, cause, when, note, siteUrl }) {
+  return {
+    subject: `Your ${cause} is scheduled`,
+    text: `Hi ${donorName},
+
+Your ${cause} will be done on ${when}.${note ? `\n\n${note}` : ""}
+
+You can see it in your profile: ${siteUrl}/profile#payments
+
+Jai Shri Shyam`,
+    html: layout({
+      preheader: `Your seva is set for ${when}`,
+      title: "Your seva is scheduled 🙏",
+      bodyHtml: `
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Hi ${esc(donorName)}, the Shyam Jagat Foundation team has set the day and time of your ${esc(cause)}.</p>
+        <p style="margin:0 0 14px;padding:14px 16px;background:#fff8ec;border-left:4px solid #e87722;font-size:16px;font-weight:600;">${esc(when)}</p>
+        ${note ? `<p style="margin:0 0 14px;font-size:14px;line-height:1.6;">${esc(note)}</p>` : ""}
+        <p style="margin:22px 0 0;text-align:center;"><a href="${esc(siteUrl)}/profile#payments" style="display:inline-block;background:#e87722;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 28px;border-radius:10px;">See it in my profile</a></p>`,
+    }),
+  };
+}
