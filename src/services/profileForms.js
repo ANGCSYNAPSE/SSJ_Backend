@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { ApiError } from "../utils/ApiError.js";
 
-const label = z.string().trim().min(1).max(150);
+const label = z.string().trim().min(1).max(300);
 const field = z.object({
   label,
-  type: z.enum(["section","text","textarea","number","email","tel","date","url","choice","checks","checkbox","events","photos","videos"]),
+  type: z.enum(["state","city","photo","work","document","bookings","section","text","textarea","number","email","tel","date","url","choice","checks","checkbox","events","photos","videos"]),
+  half: z.boolean().optional(),
+  placeholder: z.string().max(500).optional(),
   required: z.boolean().optional(),
   help: z.string().trim().max(500).optional(),
   options: z.array(label).max(50).optional(),
@@ -17,6 +19,7 @@ export const formSchema = z.object({
   name: z.string().trim().min(2).max(80),
   description: z.string().trim().max(500),
   position: z.number().int().min(0).max(9999),
+  artist_group: z.boolean().default(true),
   active: z.boolean(),
   fields: z.array(field).max(100),
 }).strict();
@@ -30,6 +33,12 @@ export const submissionSchema = z.object({
 const text = z.string().trim().min(1);
 const media = z.string().max(2048).regex(/^(https:\/\/[^\s]+|\/uploads\/[^\s]+)$/);
 const rules = {
+  state: text.max(100), city: text.max(100),
+  photo: z.array(media).length(1), document: z.array(media).length(1), work: z.array(media).min(1).max(5),
+  bookings: z.array(z.object({
+    date: z.string().date(), start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  }).strict().refine(b => b.start < b.end)).min(1).max(366),
   text: text.max(250), textarea: text.max(4000), number: z.string().regex(/^\d{1,12}$/),
   date: z.string().date(), email: text.email().max(254), tel: text.regex(/^[+\d ()-]{7,25}$/),
   url: text.url().regex(/^https?:\/\//i).max(2048), checkbox: z.literal(true),
@@ -55,4 +64,17 @@ export function snapshot(form, input) {
     return parsed.data;
   });
   return { revision: form.revision, fields: form.fields, answers, shareMedia: input.shareMedia };
+}
+
+/** Only approved artist names, specialties, booked windows and consented media go to the directory. */
+export function artistListing(row) {
+  const { fields, answers, shareMedia } = row.submission;
+  const collect = (...types) => fields.flatMap((field, i) =>
+    types.includes(field.type) && Array.isArray(answers[i]) ? answers[i] : []);
+  const bookings = collect("bookings").sort((a,b) => (a.date + a.start).localeCompare(b.date + b.start));
+  return {
+    id: row.id, ownerName: row.full_name, primarySpecialty: row.role, createdAt: row.created_at,
+    bookings, workFiles: shareMedia ? collect("work","photos","videos") : [],
+    profilePhoto: shareMedia ? collect("photo")[0] : undefined,
+  };
 }

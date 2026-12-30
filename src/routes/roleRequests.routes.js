@@ -52,6 +52,9 @@ const toRequest = (r) => ({
   userId: r.user_id,
   role: r.role,
   submission: r.submission,
+  artistGroup: r.artist_group,
+  assignedFormId: r.assigned_form_id,
+  bookings: r.submission?.fields.flatMap((field, i) => field.type === "bookings" ? r.submission.answers[i] ?? [] : []),
   about: r.about ?? "",
   status: r.status,
   adminNote: r.admin_note ?? null,
@@ -78,10 +81,15 @@ roleRequestsMeRouter.post("/forms/:id", requireAuth, validate(submissionSchema),
   if (!form || !form.fields.length) throw ApiError.notFound("This form is unavailable.");
   const submission = snapshot(form, req.validated);
   try {
-    const [row] = await sql(`INSERT INTO custom_role_requests(user_id,role,form_id,submission)
+    const [row] = await sql(`WITH completed AS (
+        UPDATE custom_role_requests r SET submission=$2::jsonb, form_id=f.id, role=f.name, assigned_form_id=NULL
+        FROM profile_forms f WHERE r.user_id=$1 AND r.status='pending' AND r.assigned_form_id=f.id
+        AND f.id=$3 AND f.active AND f.revision=$4 RETURNING r.*
+      ), created AS (
+      INSERT INTO custom_role_requests(user_id,role,form_id,submission)
       SELECT $1,name,id,$2::jsonb FROM profile_forms WHERE id=$3 AND active AND revision=$4
-      AND NOT EXISTS (SELECT 1 FROM all_registrations WHERE user_id=$1 AND status='pending')
-      RETURNING *`, [req.user.id, JSON.stringify(submission), form.id, form.revision]);
+      AND NOT EXISTS (SELECT 1 FROM completed) AND NOT EXISTS (SELECT 1 FROM all_registrations WHERE user_id=$1 AND status='pending')
+      RETURNING *) SELECT * FROM completed UNION ALL SELECT * FROM created`, [req.user.id, JSON.stringify(submission), form.id, form.revision]);
     if (!row) throw ApiError.conflict("Check for a pending registration or reopen the latest form.");
     sendSuccess(res, { status: 201, data: toRequest(row) });
   } catch (error) {
@@ -152,8 +160,8 @@ adminRoleRequestsRouter.get(
     const status = req.validatedQuery?.status ?? req.query.status ?? "pending";
     try {
       const rows = await sql(
-        `SELECT r.*, u.full_name, u.email, u.mobile FROM custom_role_requests r JOIN users u ON u.id = r.user_id
-          WHERE u.deleted_at IS NULL AND ($1 = 'all' OR r.status = $1) ORDER BY r.created_at DESC LIMIT 200`,
+        `SELECT r.*, f.artist_group, u.full_name, u.email, u.mobile FROM custom_role_requests r LEFT JOIN profile_forms f ON f.id=r.form_id JOIN users u ON u.id = r.user_id
+          WHERE u.deleted_at IS NULL AND ($1 = 'all' OR r.status = $1) ORDER BY (r.status='pending') DESC, r.created_at DESC`,
         [status],
       );
       sendSuccess(res, { data: rows.map(toRequest) });
@@ -164,6 +172,21 @@ adminRoleRequestsRouter.get(
   }),
 );
 
+adminRoleRequestsRouter.post("/:id/assign/:formId", asyncHandler(async (req,res) => {
+  const [row] = await sql(`UPDATE custom_role_requests r SET assigned_form_id=f.id
+    FROM profile_forms f WHERE r.id::text=$1 AND f.id::text=$2 AND f.active AND jsonb_array_length(f.fields)>0
+    AND r.status='pending' AND r.form_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM custom_role_requests prior WHERE prior.user_id=r.user_id AND prior.form_id=f.id AND prior.status='approved')
+    RETURNING r.*`, [req.params.id, req.params.formId]);
+  if (!row) throw ApiError.conflict("Choose a published form for a pending request.");
+  await NotificationModel.notify(row.user_id, {
+    category: "system", kind: "info", title: "Your role form is ready",
+    message: "Complete your application for " + row.role, link: "/profile#requests",
+    dedupeKey: "role-ready:" + row.id + ":" + row.assigned_form_id,
+  }).catch(() => {});
+  sendSuccess(res, { data: toRequest(row) });
+}));
+
 adminRoleRequestsRouter.patch(
   "/:id",
   validate(customRoleDecisionSchema),
@@ -171,7 +194,7 @@ adminRoleRequestsRouter.patch(
     const { action, note } = req.body;
     const [row] = await sql(
       `UPDATE custom_role_requests SET status = $2, admin_note = $3, decided_by = $4, decided_at = NOW()
-        WHERE id = $1 AND status = 'pending' RETURNING *`,
+        WHERE id = $1 AND status = 'pending' AND ($2='rejected' OR assigned_form_id IS NULL) RETURNING *`,
       [req.params.id, action === "approve" ? "approved" : "rejected", note || null, req.user.id],
     );
     if (!row) throw ApiError.badRequest("Only a waiting request can be decided.");

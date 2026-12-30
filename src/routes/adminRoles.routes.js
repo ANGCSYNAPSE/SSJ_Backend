@@ -80,12 +80,12 @@ adminRolesRouter.get("/profile-forms", asyncHandler(async (_req, res) => {
 adminRolesRouter.post("/profile-forms", validate(formSchema), asyncHandler(async (req, res) => {
   const { id, revision, name, description, position, active, fields } = req.validated;
   if ((!id || fields.length) && !fields.some(f => f.type !== "section")) throw ApiError.badRequest("Add a question first.");
-  const params = [name, description, position, active, JSON.stringify(fields)];
+  const params = [name, description, position, active, JSON.stringify(fields), req.validated.artist_group];
   try {
     const [row] = id
-      ? await sql(`UPDATE profile_forms SET name=$1, description=$2, position=$3, active=$4, fields=$5, revision=revision+1
-          WHERE id=$6 AND revision=$7 AND (category IS NOT NULL OR jsonb_array_length($5::jsonb)>0) RETURNING *`, [...params,id,revision])
-      : await sql("INSERT INTO profile_forms(name,description,position,active,fields) VALUES ($1,$2,$3,$4,$5) RETURNING *", params);
+      ? await sql(`UPDATE profile_forms SET name=$1, description=$2, position=$3, active=$4, fields=$5, artist_group=$6, revision=revision+1
+          WHERE id=$7 AND revision=$8 AND (category IS NOT NULL OR jsonb_array_length($5::jsonb)>0) RETURNING *`, [...params,id,revision])
+      : await sql("INSERT INTO profile_forms(name,description,position,active,fields,artist_group) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *", params);
     if (!row) throw ApiError.conflict("Check the questions or reload the latest form before saving.");
     await audit(req.user.id, "profile_form.save", row.id, { name, revision: row.revision });
     sendSuccess(res, { data: row });

@@ -1,3 +1,5 @@
+import { sql } from "../config/database.js";
+import { artistListing } from "../services/profileForms.js";
 import { Router } from "express";
 import { z } from "zod";
 import { ApiError } from "../utils/ApiError.js";
@@ -67,7 +69,19 @@ registrationsRouter.get(
   asyncHandler(async (req, res) => {
     const { type } = req.query;
     if (!type || !isCategory(type)) throw ApiError.badRequest("A valid type is required.");
-    sendSuccess(res, { data: await listPublicProfiles(type) });
+    const profiles = await listPublicProfiles(type);
+    if (type === "artist") {
+      const approved = await sql(`SELECT r.id, r.role, r.created_at, r.submission, u.full_name
+        FROM custom_role_requests r JOIN profile_forms f ON f.id=r.form_id
+        JOIN users u ON u.id=r.user_id
+        WHERE r.status='approved' AND f.artist_group AND f.active AND r.submission IS NOT NULL
+          AND u.deleted_at IS NULL AND NOT COALESCE(u.is_blocked,false)`).catch(error => {
+        if (["42P01","42703"].includes(error.code)) return [];
+        throw error;
+      });
+      profiles.push(...approved.map(artistListing));
+    }
+    sendSuccess(res, { data: profiles });
   }),
 );
 
