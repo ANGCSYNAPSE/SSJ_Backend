@@ -1,3 +1,4 @@
+import { snapshot, submissionSchema } from "../services/profileForms.js";
 import { Router } from "express";
 import { sql } from "../config/database.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -50,6 +51,7 @@ const toRequest = (r) => ({
   id: r.id,
   userId: r.user_id,
   role: r.role,
+  submission: r.submission,
   about: r.about ?? "",
   status: r.status,
   adminNote: r.admin_note ?? null,
@@ -64,12 +66,36 @@ const missingTable = (error) => error?.code === "42P01";
 /** The person's own requests. Mounted at /api/v1/me/role-requests. */
 export const roleRequestsMeRouter = Router();
 
+roleRequestsMeRouter.get("/forms", requireAuth, asyncHandler(async (req, res) => {
+  const rows = await sql(`SELECT f.*, r.status FROM profile_forms f LEFT JOIN custom_role_requests r
+    ON r.form_id=f.id AND r.user_id=$1 AND r.status IN ('approved','pending')
+    WHERE f.active ORDER BY f.position, f.name`, [req.user.id]);
+  sendSuccess(res, { data: rows });
+}));
+
+roleRequestsMeRouter.post("/forms/:id", requireAuth, validate(submissionSchema), asyncHandler(async (req, res) => {
+  const [form] = await sql("SELECT * FROM profile_forms WHERE active AND id::text=$1", [req.params.id]);
+  if (!form || !form.fields.length) throw ApiError.notFound("This form is unavailable.");
+  const submission = snapshot(form, req.validated);
+  try {
+    const [row] = await sql(`INSERT INTO custom_role_requests(user_id,role,form_id,submission)
+      SELECT $1,name,id,$2::jsonb FROM profile_forms WHERE id=$3 AND active AND revision=$4
+      AND NOT EXISTS (SELECT 1 FROM all_registrations WHERE user_id=$1 AND status='pending')
+      RETURNING *`, [req.user.id, JSON.stringify(submission), form.id, form.revision]);
+    if (!row) throw ApiError.conflict("Check for a pending registration or reopen the latest form.");
+    sendSuccess(res, { status: 201, data: toRequest(row) });
+  } catch (error) {
+    if (error.code === "23505") throw ApiError.conflict("You already have a pending request or hold this role.");
+    throw error;
+  }
+}));
+
 roleRequestsMeRouter.get(
   "/",
   requireAuth,
   asyncHandler(async (req, res) => {
     try {
-      const rows = await sql(`SELECT * FROM custom_role_requests WHERE user_id = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 20`, [req.user.id]);
+      const rows = await sql(`SELECT * FROM custom_role_requests WHERE user_id = $1 AND status <> 'cancelled' ORDER BY created_at DESC`, [req.user.id]);
       sendSuccess(res, { data: rows.map(toRequest) });
     } catch (error) {
       if (missingTable(error)) return sendSuccess(res, { data: [] });

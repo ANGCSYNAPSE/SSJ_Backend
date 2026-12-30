@@ -175,9 +175,10 @@ donationsRouter.post(
   attachUserIfPresent,
   validate(createDonationOrderSchema),
   asyncHandler(async (req, res) => {
-    const { amount, points, cause, donorName, email, phone, anonymous, wantReceipt, sevaType, occasion, dedicatedTo, message, preferredDate, preferredTime, city, payMethod, instructions, gotra, attend, updates, witness, witnessTime, videoNumber } =
+    const { amount, points, cause, donorName, email, phone, anonymous, wantReceipt, sevaType, occasion, dedicatedTo, message, preferredDate, preferredDates, preferredTime, city, payMethod, instructions, gotra, attend, updates, witness, witnessTime, videoNumber } =
       req.validated;
-
+    const requestedDates = [...(preferredDates ?? (preferredDate ? [preferredDate] : []))].sort();
+    const firstRequestedDate = requestedDates[0];
     // Points: the discount is worked out here from the real balance, never taken from the browser.
     const plan = await planPayment(req.user, "seva", amount, points);
     const charge = plan ? plan.payable : amount;
@@ -210,7 +211,8 @@ donationsRouter.post(
       occasion,
       dedicatedTo,
       message,
-      preferredDate,
+      preferredDate: firstRequestedDate,
+      preferredDates: requestedDates.length > 1 ? requestedDates : undefined,
       city,
       payMethod,
       instructions,
@@ -224,9 +226,13 @@ donationsRouter.post(
       status: "created",
     };
     // the day and time asked for wait for the team (migration 084); before that migration the rest is still saved
-    const timing = preferredDate ? { preferredTime: preferredTime ?? "any", scheduleStatus: "requested" } : {};
+    const timing = firstRequestedDate ? { preferredTime: preferredTime ?? "any", scheduleStatus: "requested" } : {};
     const created = await DonationModel.create({ ...row, ...timing })
-      .catch((error) => (missingColumn(error) && preferredDate ? DonationModel.create(row) : Promise.reject(error)))
+      .catch((error) => {
+        if (!missingColumn(error) || !firstRequestedDate) throw error;
+        if (requestedDates.length > 1) throw ApiError.serviceUnavailable("The database needs its update first: run npm run migrate on the backend.");
+        return DonationModel.create(row);
+      })
       .catch(async (error) => {
         if (plan) await releasePoints("seva", order.id);
         throw error;

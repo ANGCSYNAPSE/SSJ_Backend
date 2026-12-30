@@ -5,6 +5,14 @@ const text = (max) => z.string().trim().max(max).nullable().optional().transform
 const category = z.string().trim().toLowerCase().regex(/^[a-z0-9-]{2,60}$/, "Choose a kind of seva.");
 const fileUrl = z.string().trim().max(1000).regex(/^(https:\/\/|\/)/, "Upload the file first.");
 const when = z.string().datetime({ offset: true });
+const dailyRecurrence = z
+  .object({
+    frequency: z.literal("daily"),
+    occurrences: z.number().int().min(2).max(366),
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/),
+  })
+  .strict()
+  .refine((value) => value.time.slice(0, 5) < value.time.slice(6), "The daily seva must end after it starts.");
 
 const activityFields = {
   title: z.string().trim().min(3, "Name the seva.").max(200),
@@ -20,6 +28,7 @@ const activityFields = {
   imageUrl: fileUrl.nullable().optional().transform((v) => v || null),
   contact: text(160),
   status: z.enum(["draft", "open", "closed", "cancelled"]),
+  recurrence: dailyRecurrence.nullable(),
   /** Tell people about it once it opens: approved volunteers, every account, or nobody. */
   announce: z.enum(["none", "volunteers", "everyone"]).optional(),
 };
@@ -27,7 +36,7 @@ const endsAfterStart = (a) => !a.endsAt || !a.startsAt || new Date(a.endsAt) >= 
 
 export const activitySchema = z
   .object(activityFields)
-  .partial({ description: true, location: true, city: true, endsAt: true, capacity: true, points: true, givesCertificate: true, imageUrl: true, contact: true, status: true })
+  .partial({ description: true, location: true, city: true, endsAt: true, capacity: true, points: true, givesCertificate: true, imageUrl: true, contact: true, status: true, recurrence: true })
   .strict()
   .refine(endsAfterStart, { message: "It must end after it starts.", path: ["endsAt"] });
 export const updateActivitySchema = z.object(activityFields).partial().strict().refine(endsAfterStart, { message: "It must end after it starts.", path: ["endsAt"] });

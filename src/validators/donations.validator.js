@@ -2,7 +2,14 @@ import { pointsField } from "./wallet.validator.js";
 import { z } from "zod";
 import { rangeOk } from "../services/sevaSchedule.service.js";
 
-const isoDay = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.");
+const isoDay = z.string().trim().date("Choose a valid date.");
+const dateList = z.array(isoDay).min(1).max(366)
+  .refine((dates) => new Set(dates).size === dates.length, "Choose each day only once.")
+  .refine((dates) => {
+    const sorted = [...dates].sort();
+    return Date.parse(sorted.at(-1)) - Date.parse(sorted[0]) <= 365 * 86400000;
+  }, "Choose seva dates within a 366-day period.");
+const indiaToday = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 /** A time range, "12:00-15:00" (start before end). */
 const timeRange = z.string().trim().refine(rangeOk, "Choose a time range, e.g. 12:00-15:00.");
 
@@ -41,32 +48,40 @@ export const createDonationOrderSchema = z.object({
     .regex(/^[+\d][\d\s-]{6,19}$/, "videoNumber must be a phone number")
     .optional(),
   updates: z.enum(["whatsapp", "call", "email", "none"]).optional(),
-  preferredDate: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "preferredDate must be YYYY-MM-DD")
-    .optional(),
+  preferredDate: isoDay.optional(),
+  preferredDates: dateList.optional(),
   // the time range they would like it done in, with preferredDate ("any" = whenever suits the team)
   preferredTime: z.union([timeRange, z.literal("any")]).optional(),
   city: text(80),
   payMethod: z.enum(["any", "upi", "card", "netbanking", "wallet"]).optional(),
+}).superRefine((input, ctx) => {
+  if (input.preferredDates?.length && input.preferredDate && input.preferredDate !== [...input.preferredDates].sort()[0]) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["preferredDate"], message: "The preferred date must be the first selected day." });
+  }
+  const dates = input.preferredDates ?? (input.preferredDate ? [input.preferredDate] : []);
+  const today = indiaToday();
+  if (dates.some((day) => day < today)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["preferredDates"], message: "Seva dates cannot be in the past." });
+  }
 });
 
-/** What is booked for a seva: from a day, for a number of days (at most about two months). */
+/** What is booked for a seva: from a day, for up to 31 days. */
 export const sevaScheduleQuerySchema = z.object({
   seva: z.string().trim().regex(/^[a-z0-9-]{1,60}$/, "invalid seva"),
   from: isoDay,
-  days: z.coerce.number().int().min(1).max(62).default(31),
+  days: z.coerce.number().int().min(1).max(31).default(31),
 });
 
 /** The team sets the day and time of a seva, and approves it. */
 export const scheduleSevaSchema = z
   .object({
-    date: isoDay,
+    date: isoDay.optional(),
+    dates: dateList.optional(),
     time: timeRange,
     note: z.string().trim().max(300).optional().transform((v) => v || undefined),
   })
-  .strict();
+  .strict()
+  .refine((input) => Boolean(input.date) !== Boolean(input.dates?.length), "Provide one day or a list of days.");
 
 export const verifyDonationSchema = z.object({
   razorpay_order_id: z.string().min(1),

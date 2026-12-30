@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "../config/database.js";
 import { rowToEntity } from "../db/sqlRepository.js";
 import { NotificationModel } from "../models/notification.model.js";
@@ -72,25 +73,37 @@ export const isoDay = (value) => (value instanceof Date ? value.toLocaleDateStri
  * many are asked for. Only received (paid) sevas count; no names. Before migration 084, nothing is known yet.
  */
 export async function bookedDays(sevaType, from, days) {
-  let rows;
-  try {
-    rows = await sql(
-      `SELECT COALESCE(CASE WHEN schedule_status = 'scheduled' THEN scheduled_date END, preferred_date) AS day,
+  const [donations, activities] = await Promise.all([
+    sql(
+      `WITH donations_days AS (
+         SELECT d.schedule_status, d.scheduled_time, d.preferred_time,
+                CASE
+                  WHEN d.schedule_status = 'scheduled' AND to_jsonb(d)->'scheduled_dates' <> '[]'::jsonb THEN to_jsonb(d)->'scheduled_dates'
+                  WHEN d.schedule_status = 'scheduled' AND d.scheduled_date IS NOT NULL THEN jsonb_build_array(d.scheduled_date::text)
+                  WHEN to_jsonb(d)->'preferred_dates' <> '[]'::jsonb THEN to_jsonb(d)->'preferred_dates'
+                  WHEN d.preferred_date IS NOT NULL THEN jsonb_build_array(d.preferred_date::text)
+                  ELSE '[]'::jsonb
+                END AS request_days
+           FROM donations d
+          WHERE d.seva_type = $1 AND d.status = 'paid'
+       )
+       SELECT requested.day::date AS day,
               COALESCE(CASE WHEN schedule_status = 'scheduled' THEN scheduled_time END, preferred_time, 'any') AS time,
               (schedule_status = 'scheduled') AS confirmed,
               COUNT(*)::int AS n
-         FROM donations
-        WHERE seva_type = $1 AND status = 'paid'
-          AND COALESCE(CASE WHEN schedule_status = 'scheduled' THEN scheduled_date END, preferred_date) BETWEEN $2::date AND $2::date + ($3::int - 1)
-        GROUP BY 1, 2, 3`,
+         FROM donations_days d
+         CROSS JOIN LATERAL jsonb_array_elements_text(d.request_days) AS requested(day)
+        WHERE requested.day::date BETWEEN $2::date AND $2::date + ($3::int - 1)
+        GROUP BY requested.day::date, time, confirmed`,
       [sevaType, from, days],
-    );
-  } catch (error) {
-    if (missingColumn(error)) return [];
-    throw error;
-  }
+    ).catch((error) => {
+      if (missingColumn(error)) return [];
+      throw error;
+    }),
+    recurringBookings(sevaType, from, days),
+  ]);
   const byDay = new Map();
-  for (const r of rows) {
+  for (const r of [...donations, ...activities]) {
     const day = isoDay(r.day);
     const entry = byDay.get(day) ?? { date: day, confirmed: 0, requested: 0, times: {} };
     const slot = entry.times[r.time] ?? { confirmed: 0, requested: 0 };
@@ -107,33 +120,76 @@ export async function bookedDays(sevaType, from, days) {
   return [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/** An open or closed series reserves its daily time window. Drafts and cancellations are excluded. */
+function recurringBookings(sevaType, from, days) {
+  return sql(
+    `WITH series AS (
+       SELECT (starts_at AT TIME ZONE 'Asia/Kolkata')::date AS first_day,
+              recurrence->>'time' AS time,
+              (recurrence->>'occurrences')::int AS occurrences
+         FROM seva_activities
+        WHERE category = $1 AND status IN ('open', 'closed') AND recurrence->>'frequency' = 'daily'
+     )
+     SELECT (first_day + offsets.day) AS day, time, TRUE AS confirmed, COUNT(*)::int AS n
+       FROM series
+       CROSS JOIN LATERAL generate_series(
+         GREATEST(0, $2::date - first_day),
+         LEAST(occurrences - 1, $2::date + ($3::int - 1) - first_day)
+       ) AS offsets(day)
+      GROUP BY first_day + offsets.day, time`,
+    [sevaType, from, days],
+  ).catch((error) => {
+    if (missingColumn(error) || error?.code === "42P01") return [];
+    throw error;
+  });
+}
+
 /**
  * The team sets the day and time of a seva and approves it. The devotee is told in their account (when it has one) and by
  * email (when there is one). Setting it again moves it, and tells them again.
  */
-export async function scheduleSeva(id, { date, time, note }, adminId) {
+export async function scheduleSeva(id, { date, dates: requestedDates, time, note }, adminId) {
+  const dates = [...new Set(requestedDates ?? (date ? [date] : []))].sort();
+  const firstDate = dates[0];
+  if (!firstDate) throw ApiError.badRequest("Choose at least one day.");
   let row;
   try {
     [row] = await sql(
       `UPDATE donations
-          SET scheduled_date = $2, scheduled_time = $3, schedule_note = $4, schedule_status = 'scheduled', scheduled_at = NOW(), updated_at = NOW()
+          SET scheduled_date = $2, scheduled_dates = $3::jsonb, scheduled_time = $4, schedule_note = $5, schedule_status = 'scheduled', scheduled_at = NOW(), updated_at = NOW()
         WHERE id = $1
         RETURNING *`,
-      [id, date, time, note ?? null],
+      [id, firstDate, JSON.stringify(dates), time, note ?? null],
     );
   } catch (error) {
-    if (missingColumn(error)) throw ApiError.serviceUnavailable("The database needs its update first: run `npm run migrate` on the backend.");
-    throw error;
+    if (!missingColumn(error)) throw error;
+    if (dates.length > 1) throw ApiError.serviceUnavailable("The database needs its update first: run npm run migrate on the backend.");
+    try {
+      [row] = await sql(
+        `UPDATE donations
+            SET scheduled_date = $2, scheduled_time = $3, schedule_note = $4, schedule_status = 'scheduled', scheduled_at = NOW(), updated_at = NOW()
+          WHERE id = $1 RETURNING *`,
+        [id, firstDate, time, note ?? null],
+      );
+    } catch (legacyError) {
+      if (missingColumn(legacyError)) throw ApiError.serviceUnavailable("The database needs its update first: run npm run migrate on the backend.");
+      throw legacyError;
+    }
   }
   if (!row) throw ApiError.notFound("Seva not found.");
   const seva = rowToEntity(row);
   await sql(`INSERT INTO audit_logs (actor_id, action, entity, entity_id, detail) VALUES ($1, 'seva.schedule', 'donation', $2, $3::jsonb)`, [
     adminId,
     id,
-    JSON.stringify({ date, time, preferredDate: seva.preferredDate ? isoDay(seva.preferredDate) : null, preferredTime: seva.preferredTime ?? null }),
+    JSON.stringify({ dates, time, preferredDates: seva.preferredDates ?? [], preferredTime: seva.preferredTime ?? null }),
   ]).catch(() => {});
 
-  const when = `${dayWords(date)}, ${timeWords(time)}`;
+  const when =
+    dates.length === 1
+      ? `${dayWords(firstDate)}, ${timeWords(time)}`
+      : dates.length === (Date.parse(dates.at(-1)) - Date.parse(firstDate)) / 86400000 + 1
+        ? `every day from ${dayWords(firstDate)} to ${dayWords(dates.at(-1))} (${dates.length} days), ${timeWords(time)} IST`
+        : `the following dates at ${timeWords(time)} IST: ${dates.map(dayWords).join("; ")}`;
   const told = { account: false, email: false };
   if (seva.userId) {
     await NotificationModel.notify(seva.userId, {
@@ -142,7 +198,7 @@ export async function scheduleSeva(id, { date, time, note }, adminId) {
       title: "Your seva is scheduled 🙏",
       message: `Your ${seva.cause} will be done on ${when}.${note ? ` ${note}` : ""}`,
       link: "/profile#payments",
-      dedupeKey: `seva-schedule-${id}-${date}-${time}`,
+      dedupeKey: `seva-schedule-${id}-${createHash("sha256").update(JSON.stringify([dates, time])).digest("hex")}`,
     })
       .then(() => (told.account = true))
       .catch(() => {});
@@ -158,7 +214,10 @@ export async function scheduleSeva(id, { date, time, note }, adminId) {
 /** A seva's day for the devotee's own list: the team's once scheduled, else what they asked for (null when no day). */
 export function sevaDayOf(d) {
   const scheduled = d.scheduleStatus === "scheduled" && d.scheduledDate;
-  const date = scheduled ? d.scheduledDate : d.preferredDate;
+  const dates = scheduled
+    ? d.scheduledDates?.length ? d.scheduledDates : [d.scheduledDate]
+    : d.preferredDates?.length ? d.preferredDates : d.preferredDate ? [d.preferredDate] : [];
+  const date = dates[0];
   if (!date) return null;
-  return { date: isoDay(date), time: (scheduled ? d.scheduledTime : d.preferredTime) ?? "any", scheduled: Boolean(scheduled), note: scheduled ? (d.scheduleNote ?? null) : null };
+  return { date: isoDay(date), dates: dates.map(isoDay), time: (scheduled ? d.scheduledTime : d.preferredTime) ?? "any", scheduled: Boolean(scheduled), note: scheduled ? (d.scheduleNote ?? null) : null };
 }

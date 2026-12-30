@@ -86,7 +86,33 @@ const COLUMNS = {
   imageUrl: "image_url",
   contact: "contact",
   status: "status",
+  recurrence: "recurrence",
 };
+
+const indiaDay = (value) => new Date(new Date(value).getTime() + 330 * 60000).toISOString().slice(0, 10);
+const addCalendarDays = (day, count) => {
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + count);
+  return date.toISOString().slice(0, 10);
+};
+const atIndiaTime = (day, time) => new Date(`${day}T${time}:00+05:30`).toISOString();
+
+function activityValues(input, before) {
+  const values = { ...input };
+  const recurrence = input.recurrence === undefined ? before?.recurrence : input.recurrence;
+  if (!recurrence) {
+    if (input.recurrence === null && before?.recurrence && input.endsAt === undefined) values.endsAt = null;
+    return values;
+  }
+  if (input.recurrence === undefined && input.startsAt === undefined && input.endsAt === undefined) return values;
+  const startsAt = input.startsAt ?? before.startsAt;
+  const day = indiaDay(startsAt);
+  const [startTime, endTime] = recurrence.time.split("-");
+  values.recurrence = recurrence;
+  values.startsAt = atIndiaTime(day, startTime);
+  values.endsAt = atIndiaTime(addCalendarDays(day, recurrence.occurrences - 1), endTime);
+  return values;
+}
 
 /**
  * Adds or changes an activity. `announce` tells people about a newly opened one: "volunteers" (approved volunteers),
@@ -96,15 +122,17 @@ export function saveActivity(id, input, adminId) {
   return guarded(async () => {
     const before = id ? await findActivity(id) : null;
     if (id && !before) throw ApiError.notFound("Seva activity not found.");
+    input = activityValues(input, before);
+    const dbValue = (key) => key === "recurrence" && input[key] ? JSON.stringify(input[key]) : input[key];
     const fields = Object.entries(COLUMNS).filter(([key]) => input[key] !== undefined);
     let row;
     if (before) {
       if (!fields.length) return before;
-      [row] = await sql(`UPDATE seva_activities SET ${fields.map(([, c], i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1 RETURNING *`, [id, ...fields.map(([k]) => input[k])]);
+      [row] = await sql(`UPDATE seva_activities SET ${fields.map(([, c], i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1 RETURNING *`, [id, ...fields.map(([key]) => dbValue(key))]);
     } else {
       [row] = await sql(
         `INSERT INTO seva_activities (${[...fields.map(([, c]) => c), "created_by"].join(", ")}) VALUES (${[...fields.map((_, i) => `$${i + 1}`), `$${fields.length + 1}`].join(", ")}) RETURNING *`,
-        [...fields.map(([k]) => input[k]), adminId],
+        [...fields.map(([key]) => dbValue(key)), adminId],
       );
     }
     const after = await findActivity(row.id);
@@ -115,9 +143,12 @@ export function saveActivity(id, input, adminId) {
       await sql(`UPDATE seva_participations SET status = 'cancelled', history = history || $2::jsonb WHERE activity_id = $1 AND status = 'joined'`, [row.id, step(adminId, "activity cancelled")]);
       for (const p of joined)
         await tell(p.user_id, { kind: "warning", title: `Seva cancelled: ${after.title}`, message: "This seva activity has been cancelled. We are sorry for any trouble.", link: "/profile#seva", dedupeKey: `seva-cancelled:${p.id}` });
-    } else if (before && String(before.startsAt) !== String(after.startsAt)) {
+    } else if (before && (
+      String(before.startsAt) !== String(after.startsAt) ||
+      ((before.recurrence || after.recurrence) && String(before.endsAt) !== String(after.endsAt))
+    )) {
       for (const p of joined)
-        await tell(p.user_id, { kind: "info", title: `New date: ${after.title}`, message: `The seva you joined now starts on ${new Date(after.startsAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}.`, link: "/profile#seva", dedupeKey: `seva-moved:${p.id}:${after.startsAt}` });
+        await tell(p.user_id, { kind: "info", title: `New date: ${after.title}`, message: `The seva you joined now starts on ${new Date(after.startsAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}.`, link: "/profile#seva", dedupeKey: `seva-moved:${p.id}:${new Date(after.startsAt).toISOString()}:${after.endsAt ? new Date(after.endsAt).toISOString() : ""}` });
     }
 
     const opened = after.status === "open" && (!before || before.status !== "open");

@@ -1,3 +1,4 @@
+import { formSchema } from "../services/profileForms.js";
 import { Router } from "express";
 import { z } from "zod";
 import { sql } from "../config/database.js";
@@ -70,6 +71,29 @@ const slug = (s) =>
     .slice(0, 34) || "role";
 
 export const adminRolesRouter = Router();
+
+adminRolesRouter.get("/profile-forms", asyncHandler(async (_req, res) => {
+  const rows = await sql("SELECT * FROM profile_forms ORDER BY position, name");
+  sendSuccess(res, { data: rows });
+}));
+
+adminRolesRouter.post("/profile-forms", validate(formSchema), asyncHandler(async (req, res) => {
+  const { id, revision, name, description, position, active, fields } = req.validated;
+  if ((!id || fields.length) && !fields.some(f => f.type !== "section")) throw ApiError.badRequest("Add a question first.");
+  const params = [name, description, position, active, JSON.stringify(fields)];
+  try {
+    const [row] = id
+      ? await sql(`UPDATE profile_forms SET name=$1, description=$2, position=$3, active=$4, fields=$5, revision=revision+1
+          WHERE id=$6 AND revision=$7 AND (category IS NOT NULL OR jsonb_array_length($5::jsonb)>0) RETURNING *`, [...params,id,revision])
+      : await sql("INSERT INTO profile_forms(name,description,position,active,fields) VALUES ($1,$2,$3,$4,$5) RETURNING *", params);
+    if (!row) throw ApiError.conflict("Check the questions or reload the latest form before saving.");
+    await audit(req.user.id, "profile_form.save", row.id, { name, revision: row.revision });
+    sendSuccess(res, { data: row });
+  } catch (error) {
+    if (error.code === "23505") throw ApiError.conflict("That role name is already in use.");
+    throw error;
+  }
+}));
 
 adminRolesRouter.get(
   "/",
