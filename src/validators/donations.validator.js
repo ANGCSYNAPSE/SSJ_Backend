@@ -65,6 +65,11 @@ export const createDonationOrderSchema = z.object({
   }
 });
 
+export const sevaAvailabilitySchema = z.object({
+  dates: dateList,
+  time: timeRange,
+});
+
 /** What is booked for a seva: from a day, for up to 31 days. */
 export const publicCalendarQuerySchema = z.object({
   from: isoDay,

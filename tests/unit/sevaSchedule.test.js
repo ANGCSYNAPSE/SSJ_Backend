@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { publicCalendar, bookedDays, rangeOk, scheduleSeva, SEVA_SLOTS, sevaDayOf, timeWords } from "../../src/services/sevaSchedule.service.js";
+import { assertSevaAvailability, overlapsBooking, publicCalendar, bookedDays, rangeOk, scheduleSeva, SEVA_SLOTS, sevaDayOf, timeWords } from "../../src/services/sevaSchedule.service.js";
 import { createDonationOrderSchema, scheduleSevaSchema, sevaSlotsSchema } from "../../src/validators/donations.validator.js";
 
 import { activitySchema } from "../../src/validators/seva.validator.js";
@@ -110,12 +110,13 @@ describe("multi-day seva", () => {
 describe("public seva calendar", () => {
   it("includes one-off activities and paid requests, keeping private details out and using approved dates", async () => {
     resetDb((query, params) => {
-      assert.deepEqual(params, ["2028-02-01", "2028-02-29"]);
       if (query.includes("FROM seva_activities")) {
+        assert.deepEqual(params, ["2028-02-01", "2028-02-29"]);
         assert.match(query, /status IN \('open', 'closed'\)/);
         return [{ title: "Langar", seva_by: "Temple", first: "2028-02-02", last: "2028-02-02", start_time: "12:00" }];
       }
-      assert.match(query, /status = 'paid' AND show_on_site/);
+      assert.deepEqual(params, ["2028-02-01", "2028-02-29", false]);
+      assert.match(query, /ELSE show_on_site END/);
       return [
         { seva_type: "your-choice", anonymous: true, donor_name: "Private", message: "Seva wish: Secret", preferred_date: "2028-02-29" },
         { seva_type: "annadan", cause: "Lunch", donor_name: "Asha", schedule_status: "scheduled", preferred_date: "2028-02-01",
@@ -131,5 +132,26 @@ describe("public seva calendar", () => {
     assert.equal(result[2].confirmed, false);
     assert.equal(result[2].by, "Anonymous");
     assert.doesNotMatch(JSON.stringify(result), /Private|Secret/);
+  });
+});
+
+describe("seva time conflicts", () => {
+  const series = { first: "2027-01-01", last: "2027-04-10", daily: true, time: "12:00-15:00" };
+  it("allows adjacent time windows and stops blocking after the last occurrence", () => {
+    assert.equal(overlapsBooking(series, "2027-01-10", "09:00-12:00"), false);
+    assert.equal(overlapsBooking(series, "2027-01-10", "10:00-12:00"), false);
+    assert.equal(overlapsBooking(series, "2027-01-10", "15:00-16:00"), false);
+    assert.equal(overlapsBooking(series, "2027-04-10", "11:00-13:00"), true);
+    assert.equal(overlapsBooking(series, "2027-04-11", "12:00-15:00"), false);
+  });
+
+  it("checks every selected date, including conflicts from private confirmed bookings", async () => {
+    resetDb((query, params) => {
+      if (query.includes("FROM seva_activities")) return [];
+      assert.deepEqual(params, ["2027-01-01", "2027-01-10", true]);
+      return [{ seva_type: "annadan", schedule_status: "scheduled", scheduled_date: "2027-01-10", scheduled_time: "12:00-15:00" }];
+    });
+    await assertSevaAvailability(["2027-01-01", "2027-01-10"], "10:00-12:00");
+    await assert.rejects(assertSevaAvailability(["2027-01-01", "2027-01-10"], "11:00-13:00"), /10 January 2027/);
   });
 });

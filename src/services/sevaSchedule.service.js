@@ -7,8 +7,7 @@ import { missingColumn, publicSeva } from "./seva.service.js";
 import { sendSevaScheduledEmail } from "./mail.service.js";
 
 /**
- * When sevas are done. A devotee asks for a day and a time range when giving; nothing is refused, and many may ask for the
- * same time. The team sets the final day and time (moving requests to balance a day) and approves it, which tells them.
+ * Confirmed appointments occupy their time windows. Requests await confirmation by the team.
  */
 
 /** The time ranges a devotee can choose from until the team makes its own (Admin → Sevas → Time slots). */
@@ -69,7 +68,7 @@ const dayWords = (iso) =>
 export const isoDay = (value) => (value instanceof Date ? value.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : String(value).slice(0, 10));
 
 /** Public calendar entries. Keep each series together in the feed, including non-consecutive approved dates. */
-export async function publicCalendar(from, days) {
+export async function publicCalendar(from, days, confirmedOnly = false) {
   const until = days ? new Date(Date.parse(from) + (days - 1) * 86400000).toISOString().slice(0, 10) : null;
   const [activities, donations] = await Promise.all([
     sql(`SELECT title, seva_by, recurrence,
@@ -85,7 +84,8 @@ export async function publicCalendar(from, days) {
                 schedule_status, preferred_time, scheduled_time, preferred_dates, scheduled_dates,
                 preferred_date::text, scheduled_date::text
            FROM donations
-          WHERE status = 'paid' AND show_on_site AND seva_type IS NOT NULL
+          WHERE status = 'paid' AND seva_type IS NOT NULL
+            AND (CASE WHEN $3::boolean THEN schedule_status = 'scheduled' ELSE show_on_site END)
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements_text(
                 CASE WHEN schedule_status = 'scheduled' AND scheduled_dates <> '[]'::jsonb THEN scheduled_dates
@@ -94,7 +94,7 @@ export async function publicCalendar(from, days) {
                      ELSE jsonb_build_array(preferred_date) END
               ) AS dates(day)
               WHERE day::date >= $1::date AND ($2::date IS NULL OR day::date <= $2::date)
-            )`, [from, until]),
+            )`, [from, until, confirmedOnly]),
   ]);
   const entries = activities.map((a) => ({
     title: a.title, by: a.seva_by, first: a.first, last: a.last, confirmed: true,
@@ -106,7 +106,7 @@ export async function publicCalendar(from, days) {
     const schedule = sevaDayOf(donation);
     const dates = schedule?.dates.filter((date) => date >= from && (!until || date <= until)).sort();
     if (!dates?.length) continue;
-    const display = publicSeva(donation);
+    const display = confirmedOnly ? {} : publicSeva(donation);
     entries.push({
       title: donation.anonymous ? donation.sevaType.replaceAll("-", " ") : display.title || display.wish || display.cause,
       by: display.name, first: dates[0], last: dates.at(-1), dates,
@@ -114,6 +114,32 @@ export async function publicCalendar(from, days) {
     });
   }
   return entries.sort((a, b) => a.first.localeCompare(b.first) || a.time.localeCompare(b.time));
+}
+
+/** Check every requested day against confirmed activity and donation windows, including private bookings. */
+export async function assertSevaAvailability(dates, time) {
+  if (!dates.length) return;
+  const days = [...dates].sort();
+  const span = (Date.parse(days.at(-1)) - Date.parse(days[0])) / 86400000 + 1;
+  const bookings = await publicCalendar(days[0], span, true);
+  for (const day of days) {
+    if (bookings.some((entry) => overlapsBooking(entry, day, time))) {
+      const window = time && time !== "any" ? ` (${timeWords(time)} IST)` : "";
+      throw ApiError.conflict(`Your seva time${window} overlaps a booking on ${dayWords(day)}. Please choose another time or date.`);
+    }
+  }
+}
+
+export function overlapsBooking(entry, day, time) {
+  if (day < entry.first || day > entry.last || (entry.dates && !entry.dates.includes(day))) return false;
+  if (!time || time === "any" || entry.time === "any") return true;
+  const [start, end] = time.split("-");
+  const [bookedStart, bookedEnd] = entry.time.split("-");
+  if (!bookedStart) return true;
+  if (!bookedEnd) return start <= bookedStart && bookedStart < end;
+  const from = entry.daily || day === entry.first ? bookedStart : "00:00";
+  const until = entry.daily || day === entry.last ? bookedEnd : "24:00";
+  return start < until && from < end && from < until;
 }
 
 /**

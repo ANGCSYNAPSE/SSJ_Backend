@@ -15,8 +15,8 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { validate, validateQuery } from "../middleware/validate.js";
 import { DonationModel } from "../models/donation.model.js";
 import { getSevaChanges, saveSevaChange } from "../models/sevaCatalogue.model.js";
-import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, scheduleSevaSchema, sevaCardSchema, publicCalendarQuerySchema, sevaScheduleQuerySchema, sevaSlotsKeySchema, sevaSlotsSchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
-import { publicCalendar, bookedDays, readSlots, saveSlots, scheduleSeva, slotsFor } from "../services/sevaSchedule.service.js";
+import { sevaAvailabilitySchema, createDonationOrderSchema, editSevaSchema, recordSevaSchema, scheduleSevaSchema, sevaCardSchema, publicCalendarQuerySchema, sevaScheduleQuerySchema, sevaSlotsKeySchema, sevaSlotsSchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
+import { assertSevaAvailability, publicCalendar, bookedDays, readSlots, saveSlots, scheduleSeva, slotsFor } from "../services/sevaSchedule.service.js";
 import { createRazorpayOrder, verifyPaymentSignature, verifyWebhookSignature } from "../services/razorpay.service.js";
 import { confirm as confirmPoints, planPayment, refund as refundPoints, release as releasePoints, reserve as reservePoints } from "../services/wallet.service.js";
 
@@ -179,6 +179,7 @@ donationsRouter.post(
       req.validated;
     const requestedDates = [...(preferredDates ?? (preferredDate ? [preferredDate] : []))].sort();
     const firstRequestedDate = requestedDates[0];
+    await assertSevaAvailability(requestedDates, preferredTime);
     // Points: the discount is worked out here from the real balance, never taken from the browser.
     const plan = await planPayment(req.user, "seva", amount, points);
     const charge = plan ? plan.payable : amount;
@@ -259,6 +260,15 @@ donationsRouter.post(
         payable: charge,
       },
     });
+  }),
+);
+
+donationsRouter.post(
+  "/availability",
+  validate(sevaAvailabilitySchema),
+  asyncHandler(async (req, res) => {
+    await assertSevaAvailability(req.validated.dates, req.validated.time);
+    sendSuccess(res, { data: { available: true } });
   }),
 );
 
