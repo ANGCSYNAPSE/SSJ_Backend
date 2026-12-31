@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { connectionOptions } from "../config/postgres.js";
 import pg from "pg";
 import { env } from "../config/env.js";
 import { seedAccounts } from "./seed.js";
@@ -13,9 +14,7 @@ const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "migrations"
  * each file needs to apply atomically inside a transaction.
  */
 async function migrate() {
-  // TLS settings come from the sslmode in DATABASE_URL; Neon presents a
-  // publicly trusted certificate, so full verification succeeds as-is.
-  const client = new pg.Client({ connectionString: env.databaseUrl });
+  const client = new pg.Client(connectionOptions(env.databaseUrl));
 
   await client.connect();
 

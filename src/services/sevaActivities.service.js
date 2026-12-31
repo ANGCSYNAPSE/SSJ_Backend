@@ -85,6 +85,7 @@ const COLUMNS = {
   givesCertificate: "gives_certificate",
   imageUrl: "image_url",
   contact: "contact",
+  sevaBy: "seva_by",
   status: "status",
   recurrence: "recurrence",
 };

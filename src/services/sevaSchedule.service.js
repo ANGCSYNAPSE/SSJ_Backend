@@ -3,7 +3,7 @@ import { sql } from "../config/database.js";
 import { rowToEntity } from "../db/sqlRepository.js";
 import { NotificationModel } from "../models/notification.model.js";
 import { ApiError } from "../utils/ApiError.js";
-import { missingColumn } from "./seva.service.js";
+import { missingColumn, publicSeva } from "./seva.service.js";
 import { sendSevaScheduledEmail } from "./mail.service.js";
 
 /**
@@ -67,6 +67,54 @@ const dayWords = (iso) =>
   new Date(`${String(iso).slice(0, 10)}T12:00:00+05:30`).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 export const isoDay = (value) => (value instanceof Date ? value.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : String(value).slice(0, 10));
+
+/** Public calendar entries. Keep each series together in the feed, including non-consecutive approved dates. */
+export async function publicCalendar(from, days) {
+  const until = days ? new Date(Date.parse(from) + (days - 1) * 86400000).toISOString().slice(0, 10) : null;
+  const [activities, donations] = await Promise.all([
+    sql(`SELECT title, seva_by, recurrence,
+                to_char(starts_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS first,
+                to_char(coalesce(ends_at, starts_at) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS last,
+                to_char(starts_at AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS start_time,
+                to_char(ends_at AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS end_time
+           FROM seva_activities
+          WHERE status IN ('open', 'closed')
+            AND coalesce(ends_at, starts_at) >= ($1::date::timestamp AT TIME ZONE 'Asia/Kolkata')
+            AND ($2::date IS NULL OR starts_at < (($2::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))`, [from, until]),
+    sql(`SELECT seva_type, cause, anonymous, donor_name, public_name, public_title, public_wish, message,
+                schedule_status, preferred_time, scheduled_time, preferred_dates, scheduled_dates,
+                preferred_date::text, scheduled_date::text
+           FROM donations
+          WHERE status = 'paid' AND show_on_site AND seva_type IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements_text(
+                CASE WHEN schedule_status = 'scheduled' AND scheduled_dates <> '[]'::jsonb THEN scheduled_dates
+                     WHEN schedule_status = 'scheduled' AND scheduled_date IS NOT NULL THEN jsonb_build_array(scheduled_date)
+                     WHEN preferred_dates <> '[]'::jsonb THEN preferred_dates
+                     ELSE jsonb_build_array(preferred_date) END
+              ) AS dates(day)
+              WHERE day::date >= $1::date AND ($2::date IS NULL OR day::date <= $2::date)
+            )`, [from, until]),
+  ]);
+  const entries = activities.map((a) => ({
+    title: a.title, by: a.seva_by, first: a.first, last: a.last, confirmed: true,
+    time: a.recurrence?.time || [a.start_time, a.end_time].filter(Boolean).join("-"),
+    daily: Boolean(a.recurrence),
+  }));
+  for (const row of donations) {
+    const donation = rowToEntity(row);
+    const schedule = sevaDayOf(donation);
+    const dates = schedule?.dates.filter((date) => date >= from && (!until || date <= until)).sort();
+    if (!dates?.length) continue;
+    const display = publicSeva(donation);
+    entries.push({
+      title: donation.anonymous ? donation.sevaType.replaceAll("-", " ") : display.title || display.wish || display.cause,
+      by: display.name, first: dates[0], last: dates.at(-1), dates,
+      confirmed: schedule.scheduled, time: schedule.time, daily: true,
+    });
+  }
+  return entries.sort((a, b) => a.first.localeCompare(b.first) || a.time.localeCompare(b.time));
+}
 
 /**
  * What is booked for one seva over some days, for the website: per day and time range, how many are set by the team and how

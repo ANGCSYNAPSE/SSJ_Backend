@@ -1,0 +1,1 @@
+ALTER TABLE seva_activities ADD COLUMN IF NOT EXISTS seva_by VARCHAR(120);

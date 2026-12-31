@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
+import { connectionOptions } from "../config/postgres.js";
 import pg from "pg";
 
 /**
@@ -140,7 +141,7 @@ export const seedAdmins = seedAccounts;
 // Run directly: `npm run seed`
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { env } = await import("../config/env.js");
-  const client = new pg.Client({ connectionString: env.databaseUrl });
+  const client = new pg.Client(connectionOptions(env.databaseUrl));
   await client.connect();
   let code = 0;
   try {

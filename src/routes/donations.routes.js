@@ -15,8 +15,8 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { validate, validateQuery } from "../middleware/validate.js";
 import { DonationModel } from "../models/donation.model.js";
 import { getSevaChanges, saveSevaChange } from "../models/sevaCatalogue.model.js";
-import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, scheduleSevaSchema, sevaCardSchema, sevaScheduleQuerySchema, sevaSlotsKeySchema, sevaSlotsSchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
-import { bookedDays, readSlots, saveSlots, scheduleSeva, slotsFor } from "../services/sevaSchedule.service.js";
+import { createDonationOrderSchema, editSevaSchema, recordSevaSchema, scheduleSevaSchema, sevaCardSchema, publicCalendarQuerySchema, sevaScheduleQuerySchema, sevaSlotsKeySchema, sevaSlotsSchema, sevaSlugSchema, verifyDonationSchema } from "../validators/donations.validator.js";
+import { publicCalendar, bookedDays, readSlots, saveSlots, scheduleSeva, slotsFor } from "../services/sevaSchedule.service.js";
 import { createRazorpayOrder, verifyPaymentSignature, verifyWebhookSignature } from "../services/razorpay.service.js";
 import { confirm as confirmPoints, planPayment, refund as refundPoints, release as releasePoints, reserve as reservePoints } from "../services/wallet.service.js";
 
@@ -259,6 +259,15 @@ donationsRouter.post(
         payable: charge,
       },
     });
+  }),
+);
+
+donationsRouter.get(
+  "/calendar",
+  validateQuery(publicCalendarQuerySchema),
+  asyncHandler(async (req, res) => {
+    const { from, days } = req.validatedQuery;
+    sendSuccess(res, { data: await publicCalendar(from, days) });
   }),
 );
 

@@ -27,6 +27,7 @@ const activityFields = {
   givesCertificate: z.boolean(),
   imageUrl: fileUrl.nullable().optional().transform((v) => v || null),
   contact: text(160),
+  sevaBy: text(120),
   status: z.enum(["draft", "open", "closed", "cancelled"]),
   recurrence: dailyRecurrence.nullable(),
   /** Tell people about it once it opens: approved volunteers, every account, or nobody. */

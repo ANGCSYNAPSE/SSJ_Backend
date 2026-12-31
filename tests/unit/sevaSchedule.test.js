@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { bookedDays, rangeOk, scheduleSeva, SEVA_SLOTS, sevaDayOf, timeWords } from "../../src/services/sevaSchedule.service.js";
+import { publicCalendar, bookedDays, rangeOk, scheduleSeva, SEVA_SLOTS, sevaDayOf, timeWords } from "../../src/services/sevaSchedule.service.js";
 import { createDonationOrderSchema, scheduleSevaSchema, sevaSlotsSchema } from "../../src/validators/donations.validator.js";
 
 import { activitySchema } from "../../src/validators/seva.validator.js";
@@ -104,5 +104,32 @@ describe("multi-day seva", () => {
     });
     const { seva } = await scheduleSeva("seva", { dates: [...dates].reverse(), time }, "admin");
     assert.deepEqual(sevaDayOf(seva), { date: dates[0], dates, time, scheduled: true, note: null });
+  });
+});
+
+describe("public seva calendar", () => {
+  it("includes one-off activities and paid requests, keeping private details out and using approved dates", async () => {
+    resetDb((query, params) => {
+      assert.deepEqual(params, ["2028-02-01", "2028-02-29"]);
+      if (query.includes("FROM seva_activities")) {
+        assert.match(query, /status IN \('open', 'closed'\)/);
+        return [{ title: "Langar", seva_by: "Temple", first: "2028-02-02", last: "2028-02-02", start_time: "12:00" }];
+      }
+      assert.match(query, /status = 'paid' AND show_on_site/);
+      return [
+        { seva_type: "your-choice", anonymous: true, donor_name: "Private", message: "Seva wish: Secret", preferred_date: "2028-02-29" },
+        { seva_type: "annadan", cause: "Lunch", donor_name: "Asha", schedule_status: "scheduled", preferred_date: "2028-02-01",
+          scheduled_date: "2028-02-04", scheduled_dates: ["2028-02-04", "2028-02-07", "2028-03-01"], scheduled_time: "12:00-15:00" },
+      ];
+    });
+    const result = await publicCalendar("2028-02-01", 29);
+    assert.equal(result.length, 3);
+    assert.equal(result[0].by, "Temple");
+    assert.equal(result[0].time, "12:00");
+    assert.deepEqual(result[1].dates, ["2028-02-04", "2028-02-07"]);
+    assert.equal(result[1].confirmed, true);
+    assert.equal(result[2].confirmed, false);
+    assert.equal(result[2].by, "Anonymous");
+    assert.doesNotMatch(JSON.stringify(result), /Private|Secret/);
   });
 });

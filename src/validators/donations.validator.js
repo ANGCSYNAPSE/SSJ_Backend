@@ -66,6 +66,11 @@ export const createDonationOrderSchema = z.object({
 });
 
 /** What is booked for a seva: from a day, for up to 31 days. */
+export const publicCalendarQuerySchema = z.object({
+  from: isoDay,
+  days: z.coerce.number().int().min(1).max(31).optional(),
+});
+
 export const sevaScheduleQuerySchema = z.object({
   seva: z.string().trim().regex(/^[a-z0-9-]{1,60}$/, "invalid seva"),
   from: isoDay,
