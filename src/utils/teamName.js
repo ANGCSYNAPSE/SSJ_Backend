@@ -6,6 +6,7 @@ const TREES = {
   management: { en: "Management Team", hi: "प्रबंधन टीम" },
   national: { en: "National Team", hi: "राष्ट्रीय टीम" },
   international: { en: "International Team", hi: "अंतरराष्ट्रीय टीम" },
+  patrons: { en: "Patrons & Advisory Board", hi: "संरक्षक एवं सलाहकार मंडल" },
 };
 
 const STATE = { en: "State Team", hi: "राज्य टीम" };

@@ -28,8 +28,8 @@ const reallocate = (userId) =>
  * so a payment is never counted twice and nobody pays again for what they paid before.
  */
 
-export const TEAMS = ["management", "national", "international"];
-export const TEAM_NAMES = { management: "Management Team", national: "National Team", international: "International Team" };
+export const TEAMS = ["management", "national", "international", "patrons"];
+export const TEAM_NAMES = { management: "Management Team", national: "National Team", international: "International Team", patrons: "Patrons & Advisory Board" };
 export const LIVE = ["pending_payment", "pending_approval", "approved"];
 export const NEEDS_UPDATE = "The database needs its update first: run `npm run migrate` on the backend.";
 export const missingSchema = (error) => error?.code === "42703" || error?.code === "42P01";
