@@ -16,7 +16,7 @@ const field = z.object({
 
 /** The role icons the website and the admin both draw (Role Manager). */
 export const ROLE_ICONS = ["mic","music","guitar","drum","piano","headphones","speaker","lightbulb","palette","brush","camera","drama",
-  "sparkles","flower","flame","landmark","bed","users","printer","utensils","star","crown","heart","book","feather","footprints","megaphone","video","sun","gem"];
+  "sparkles","flower","flame","landmark","bed","users","printer","utensils","star","crown","heart","book","feather","footprints","megaphone","video","sun","gem","theater"];
 /** The colour themes a role's form, public page and profile take. */
 export const ROLE_THEMES = ["saffron","stage","midnight","rose","lotus","royal","emerald","sky","earth"];
 /** Where a role is listed on the website. */

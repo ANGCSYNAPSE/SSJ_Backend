@@ -157,3 +157,14 @@ test("a cover and tagline are kept, and the cover shows only with consent", asyn
   assert.equal(publicShowcase(s, false).tagline, "Bhajan singer from Delhi");
   assert.equal(showcaseOf(form, {}).cover, undefined);
 });
+
+test("an artist added by the team (no answers yet) still makes a public listing", async () => {
+  const { artistListing, showcaseOf } = await import("../../src/services/profileForms.js");
+  const form = { subtypes: ["Bhajan singer"], showcase: {} };
+  const row = { id: "a", full_name: "Ram", role: "Singer", form_id: "f", role_group: "artists", submission: { fields: [], answers: [], shareMedia: false, addedByTeam: true, showcase: showcaseOf(form, { kinds: ["Bhajan singer"], tagline: "Bhajan singer" }) } };
+  const l = artistListing(row);
+  assert.equal(l.ownerName, "Ram");
+  assert.deepEqual(l.kinds, ["Bhajan singer"]);
+  assert.equal(l.showcase.tagline, "Bhajan singer");
+  assert.equal(l.profilePhoto, undefined);
+});

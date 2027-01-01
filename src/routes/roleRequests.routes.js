@@ -1,4 +1,4 @@
-import { DEFAULT_SHOWCASE, SHOWCASE_LISTS, carryHidden, showcaseInput, showcaseOf, snapshot, submissionSchema } from "../services/profileForms.js";
+import { DEFAULT_SHOWCASE, SHOWCASE_LISTS, artistListing, carryHidden, showcaseInput, showcaseOf, snapshot, submissionSchema } from "../services/profileForms.js";
 import { z } from "zod";
 import { Router } from "express";
 import { sql } from "../config/database.js";
@@ -8,6 +8,8 @@ import { sendSuccess } from "../utils/apiResponse.js";
 import { requireAuth } from "../middleware/auth.js";
 import { validate, validateQuery } from "../middleware/validate.js";
 import { NotificationModel } from "../models/notification.model.js";
+import { listPublicProfiles } from "../models/profile.model.js";
+import { CUSTOM_ARTISTS_SQL, hiddenArtists, setArtistListed } from "../services/artistDirectory.service.js";
 import { customRoleDecisionSchema, customRoleListQuerySchema, customRoleSchema } from "../validators/roleRequest.validator.js";
 
 /**
@@ -304,5 +306,88 @@ adminRoleRequestsRouter.patch(
       dedupeKey: `custom-role-${action}:${row.id}`,
     }).catch(() => {});
     sendSuccess(res, { message: action === "approve" ? "Approved." : "Declined.", data: toRequest(row) });
+  }),
+);
+
+/**
+ * The Artists page as the team manages it: everyone who can be on it (older registrations and Role Manager roles), each with
+ * whether it shows now. GET /admin/verification/role-requests/directory
+ */
+adminRoleRequestsRouter.get("/directory", asyncHandler(async (_req, res) => {
+  const kinds = ["artist", "dancer", "musician"];
+  const [older, custom, hidden] = await Promise.all([
+    Promise.all(kinds.map(async (kind) => (await listPublicProfiles(kind)).map((p) => ({
+      id: p.id, kind, source: "registration", name: p.ownerName, role: p.primarySpecialty ?? kind,
+      photo: p.profilePhoto ?? p.ownerPhoto ?? null, place: [p.city, p.state].filter(Boolean).join(", "), roleListed: true, addedAt: p.createdAt,
+    })))).then((lists) => lists.flat()),
+    sql(CUSTOM_ARTISTS_SQL).catch((error) => (["42P01", "42703"].includes(error.code) ? [] : Promise.reject(error))),
+    hiddenArtists(),
+  ]);
+  const fromRoles = custom.map((row) => {
+    const l = artistListing(row);
+    return {
+      id: row.id, kind: "artist", source: "role", userId: row.user_id, name: row.full_name, role: row.role,
+      photo: l.showcase?.photo ?? l.profilePhoto ?? row.avatar_url ?? null, place: [l.city, l.state].filter(Boolean).join(", "),
+      roleListed: row.role_listed, addedByTeam: Boolean(row.submission?.addedByTeam), addedAt: row.created_at,
+    };
+  });
+  const all = [...fromRoles, ...older].map((a) => ({ ...a, listed: !hidden.has(a.id) }));
+  all.sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)));
+  sendSuccess(res, { data: all });
+}));
+
+/** Takes an artist off the Artists page, or puts them back. PUT /admin/verification/role-requests/directory/:id { listed } */
+adminRoleRequestsRouter.put(
+  "/directory/:id",
+  validate(z.object({ listed: z.boolean() }).strict()),
+  asyncHandler(async (req, res) => {
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw ApiError.badRequest("Unknown artist.");
+    const listed = await setArtistListed(req.params.id, req.validated.listed, req.user.id);
+    sendSuccess(res, { message: listed ? "Shown on the Artists page." : "Taken off the Artists page.", data: { id: req.params.id, listed } });
+  }),
+);
+
+/**
+ * The team adds an artist: an existing account gets an approved artist role of the Role Manager, with the kinds and the line
+ * under their name; they fill the rest of their page from My artist page. POST /admin/verification/role-requests/directory
+ */
+adminRoleRequestsRouter.post(
+  "/directory",
+  validate(z.object({
+    userId: z.string().uuid(),
+    formId: z.string().uuid(),
+    kinds: z.array(z.string().trim().min(1).max(60)).max(30).default([]),
+    tagline: z.string().trim().max(120).optional(),
+    // they said yes to their photos showing on the page
+    shareMedia: z.boolean().default(false),
+  }).strict()),
+  asyncHandler(async (req, res) => {
+    const { userId, formId, kinds, tagline, shareMedia } = req.validated;
+    const [form] = await sql(`SELECT * FROM profile_forms WHERE id = $1 AND active AND artist_group`, [formId]);
+    if (!form) throw ApiError.badRequest("Choose an active artist role.");
+    const [person] = await sql(`SELECT id, full_name FROM users WHERE id = $1 AND deleted_at IS NULL`, [userId]);
+    if (!person) throw ApiError.notFound("That account was not found.");
+    const [already] = await sql(`SELECT id FROM custom_role_requests WHERE user_id = $1 AND form_id = $2 AND status IN ('approved','pending')`, [userId, formId]);
+    if (already) throw ApiError.conflict(`${person.full_name} already has or has asked for this role.`);
+    const submission = {
+      revision: form.revision, fields: [], answers: [], shareMedia, addedByTeam: true,
+      showcase: showcaseOf(form, { kinds, ...(tagline ? { tagline } : {}) }),
+    };
+    const [row] = await sql(
+      `INSERT INTO custom_role_requests (user_id, role, form_id, submission, status, decided_by, decided_at)
+       VALUES ($1, $2, $3, $4::jsonb, 'approved', $5, NOW()) RETURNING *`,
+      [userId, form.name, formId, JSON.stringify(submission), req.user.id],
+    );
+    await sql(`INSERT INTO audit_logs (actor_id, action, entity, entity_id, detail) VALUES ($1, 'artist.added', 'custom_role_request', $2, $3::jsonb)`, [
+      req.user.id, row.id, JSON.stringify({ userId, formId, role: form.name }),
+    ]).catch(() => {});
+    await NotificationModel.notify(userId, {
+      kind: "success",
+      category: "system",
+      title: `You are listed as ${form.name}`,
+      message: "The Shyam Jagat team added you to the Artists page. Add your photos, events and links from My artist page.",
+      link: "/profile#artist-page",
+    }).catch(() => {});
+    sendSuccess(res, { status: 201, message: `${person.full_name} is now on the Artists page.`, data: toRequest(row) });
   }),
 );

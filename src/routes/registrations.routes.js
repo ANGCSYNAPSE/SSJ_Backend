@@ -1,5 +1,6 @@
 import { sql } from "../config/database.js";
 import { artistListing, roleCard } from "../services/profileForms.js";
+import { CUSTOM_ARTISTS_SQL, hiddenArtists } from "../services/artistDirectory.service.js";
 import { Router } from "express";
 import { z } from "zod";
 import { ApiError } from "../utils/ApiError.js";
@@ -90,18 +91,18 @@ registrationsRouter.get(
   asyncHandler(async (req, res) => {
     const { type } = req.query;
     if (!type || !isCategory(type)) throw ApiError.badRequest("A valid type is required.");
-    const profiles = await listPublicProfiles(type);
+    let profiles = await listPublicProfiles(type);
     if (type === "artist") {
-      const approved = await sql(`SELECT r.id, r.form_id, r.role, r.created_at, r.submission, u.full_name, f.icon, f.theme, f.name_hi, f.showcase, f.role_group
-        FROM custom_role_requests r JOIN profile_forms f ON f.id=r.form_id
-        JOIN users u ON u.id=r.user_id
-        WHERE r.status='approved' AND f.artist_group AND f.active AND r.submission IS NOT NULL
-          AND COALESCE((f.showcase->>'listed')::boolean, true)
-          AND u.deleted_at IS NULL AND NOT COALESCE(u.is_blocked,false)`).catch(error => {
+      const approved = await sql(`${CUSTOM_ARTISTS_SQL} AND COALESCE((f.showcase->>'listed')::boolean, true)`).catch(error => {
         if (["42P01","42703"].includes(error.code)) return [];
         throw error;
       });
       profiles.push(...approved.map(artistListing));
+    }
+    // the team can take any artist, dancer or musician off the Artists page (Admin → Artists)
+    if (["artist", "dancer", "musician"].includes(type)) {
+      const hidden = await hiddenArtists();
+      if (hidden.size) profiles = profiles.filter((p) => !hidden.has(p.id));
     }
     sendSuccess(res, { data: profiles });
   }),
