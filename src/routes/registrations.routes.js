@@ -1,5 +1,5 @@
 import { sql } from "../config/database.js";
-import { artistListing } from "../services/profileForms.js";
+import { artistListing, roleCard } from "../services/profileForms.js";
 import { Router } from "express";
 import { z } from "zod";
 import { ApiError } from "../utils/ApiError.js";
@@ -51,6 +51,27 @@ function parseBody(schema, body) {
 
 /**
  * @openapi
+ * /api/v1/registrations/roles:
+ *   get:
+ *     tags: [Registrations]
+ *     summary: The roles of Upgrade profile, with their icon, theme, group, kinds and what their profiles show (public)
+ *     responses:
+ *       200: { description: Published roles, in the team's order }
+ */
+registrationsRouter.get(
+  "/roles",
+  asyncHandler(async (_req, res) => {
+    const rows = await sql(`SELECT * FROM profile_forms WHERE active ORDER BY position, name`).catch((error) => {
+      if (error.code === "42P01") return [];
+      throw error;
+    });
+    res.set("Cache-Control", "public, max-age=60");
+    sendSuccess(res, { data: rows.map(roleCard) });
+  }),
+);
+
+/**
+ * @openapi
  * /api/v1/registrations/public:
  *   get:
  *     tags: [Registrations]
@@ -71,10 +92,11 @@ registrationsRouter.get(
     if (!type || !isCategory(type)) throw ApiError.badRequest("A valid type is required.");
     const profiles = await listPublicProfiles(type);
     if (type === "artist") {
-      const approved = await sql(`SELECT r.id, r.role, r.created_at, r.submission, u.full_name
+      const approved = await sql(`SELECT r.id, r.form_id, r.role, r.created_at, r.submission, u.full_name, f.icon, f.theme, f.name_hi, f.showcase, f.role_group
         FROM custom_role_requests r JOIN profile_forms f ON f.id=r.form_id
         JOIN users u ON u.id=r.user_id
         WHERE r.status='approved' AND f.artist_group AND f.active AND r.submission IS NOT NULL
+          AND COALESCE((f.showcase->>'listed')::boolean, true)
           AND u.deleted_at IS NULL AND NOT COALESCE(u.is_blocked,false)`).catch(error => {
         if (["42P01","42703"].includes(error.code)) return [];
         throw error;

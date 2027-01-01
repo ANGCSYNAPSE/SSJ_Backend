@@ -1,4 +1,4 @@
-import { formSchema } from "../services/profileForms.js";
+import { DEFAULT_SHOWCASE, formSchema } from "../services/profileForms.js";
 import { Router } from "express";
 import { z } from "zod";
 import { sql } from "../config/database.js";
@@ -78,21 +78,54 @@ adminRolesRouter.get("/profile-forms", asyncHandler(async (_req, res) => {
 }));
 
 adminRolesRouter.post("/profile-forms", validate(formSchema), asyncHandler(async (req, res) => {
-  const { id, revision, name, description, position, active, fields } = req.validated;
+  const v = req.validated;
+  const { id, revision, name, description, position, active, fields } = v;
   if ((!id || fields.length) && !fields.some(f => f.type !== "section")) throw ApiError.badRequest("Add a question first.");
-  const params = [name, description, position, active, JSON.stringify(fields), req.validated.artist_group];
+  // the Role Manager sets the group; an older admin panel sends only "list under artists"
+  const group = v.role_group ?? (v.artist_group ? "artists" : "places");
+  const look = [v.name_hi ?? null, v.icon ?? null, v.theme ?? null, group, v.subtypes ? JSON.stringify(v.subtypes) : null,
+    v.showcase ? JSON.stringify(v.showcase) : null];
+  const params = [name, description, position, active, JSON.stringify(fields), group === "artists" || group === "services", ...look];
   try {
-    const [row] = id
-      ? await sql(`UPDATE profile_forms SET name=$1, description=$2, position=$3, active=$4, fields=$5, artist_group=$6, revision=revision+1
-          WHERE id=$7 AND revision=$8 AND (category IS NOT NULL OR jsonb_array_length($5::jsonb)>0) RETURNING *`, [...params,id,revision])
-      : await sql("INSERT INTO profile_forms(name,description,position,active,fields,artist_group) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *", params);
+    const saveLook = async () => {
+      try {
+        return id
+          // the revision moves on only when the questions change, so a person filling the form is not stopped by a new colour
+          ? await sql(`UPDATE profile_forms SET name=$1, description=$2, position=$3, active=$4, fields=$5, artist_group=$6,
+              name_hi=CASE WHEN $7::text IS NULL THEN name_hi ELSE NULLIF($7, '') END, icon=COALESCE($8, icon), theme=COALESCE($9, theme), role_group=$10, subtypes=COALESCE($11::jsonb, subtypes),
+              showcase=COALESCE($12::jsonb, showcase), updated_at=NOW(),
+              revision = revision + CASE WHEN fields IS DISTINCT FROM $5::jsonb THEN 1 ELSE 0 END
+              WHERE id=$13 AND revision=$14 AND (category IS NOT NULL OR jsonb_array_length($5::jsonb)>0) RETURNING *`, [...params, id, revision])
+          : await sql(`INSERT INTO profile_forms(name,description,position,active,fields,artist_group,name_hi,icon,theme,role_group,subtypes,showcase)
+              VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),COALESCE($8,'sparkles'),COALESCE($9,'saffron'),$10,COALESCE($11::jsonb,'[]'::jsonb),
+              COALESCE($12::jsonb, $13::jsonb)) RETURNING *`, [...params, JSON.stringify(DEFAULT_SHOWCASE)]);
+      } catch (error) {
+        // before migration 090 the look has no columns: save the form as before
+        if (error.code !== "42703") throw error;
+        const base = params.slice(0, 6);
+        return id
+          ? sql(`UPDATE profile_forms SET name=$1, description=$2, position=$3, active=$4, fields=$5, artist_group=$6, revision=revision+1
+              WHERE id=$7 AND revision=$8 AND (category IS NOT NULL OR jsonb_array_length($5::jsonb)>0) RETURNING *`, [...base, id, revision])
+          : sql("INSERT INTO profile_forms(name,description,position,active,fields,artist_group) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *", base);
+      }
+    };
+    const [row] = await saveLook();
     if (!row) throw ApiError.conflict("Check the questions or reload the latest form before saving.");
-    await audit(req.user.id, "profile_form.save", row.id, { name, revision: row.revision });
+    await audit(req.user.id, "profile_form.save", row.id, { name, revision: row.revision, theme: row.theme, icon: row.icon });
     sendSuccess(res, { data: row });
   } catch (error) {
     if (error.code === "23505") throw ApiError.conflict("That role name is already in use.");
     throw error;
   }
+}));
+
+/** How many people hold or wait for each role, for the Role Manager's cards. */
+adminRolesRouter.get("/profile-forms/people", asyncHandler(async (_req, res) => {
+  const rows = await sql(`SELECT form_id, status, COUNT(*)::int AS n FROM custom_role_requests
+    WHERE form_id IS NOT NULL AND status IN ('approved','pending') GROUP BY 1, 2`).catch(() => []);
+  const counts = {};
+  for (const r of rows) (counts[r.form_id] ??= { approved: 0, pending: 0 })[r.status] = r.n;
+  sendSuccess(res, { data: counts });
 }));
 
 adminRolesRouter.get(

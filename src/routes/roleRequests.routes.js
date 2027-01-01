@@ -1,4 +1,5 @@
-import { snapshot, submissionSchema } from "../services/profileForms.js";
+import { DEFAULT_SHOWCASE, SHOWCASE_LISTS, carryHidden, showcaseInput, showcaseOf, snapshot, submissionSchema } from "../services/profileForms.js";
+import { z } from "zod";
 import { Router } from "express";
 import { sql } from "../config/database.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -60,6 +61,8 @@ const toRequest = (r) => ({
   adminNote: r.admin_note ?? null,
   decidedAt: r.decided_at ?? null,
   createdAt: r.created_at,
+  // the role's look, for the person's own profile
+  ...(r.theme !== undefined ? { look: { icon: r.icon ?? "sparkles", theme: r.theme ?? "saffron", nameHi: r.name_hi ?? null, group: r.role_group ?? null, subtypes: r.subtypes ?? [], parts: { ...DEFAULT_SHOWCASE, ...(r.parts ?? {}) }, formActive: r.form_active ?? false } } : {}),
   ...(r.full_name !== undefined ? { fullName: r.full_name, email: r.email, phone: r.mobile } : {}),
 });
 
@@ -103,7 +106,13 @@ roleRequestsMeRouter.get(
   requireAuth,
   asyncHandler(async (req, res) => {
     try {
-      const rows = await sql(`SELECT * FROM custom_role_requests WHERE user_id = $1 AND status <> 'cancelled' ORDER BY created_at DESC`, [req.user.id]);
+      const rows = await sql(`SELECT r.*, f.icon, f.theme, f.name_hi, f.role_group, f.subtypes, f.showcase AS parts, f.active AS form_active
+        FROM custom_role_requests r LEFT JOIN profile_forms f ON f.id = r.form_id
+        WHERE r.user_id = $1 AND r.status <> 'cancelled' ORDER BY r.created_at DESC`, [req.user.id]).catch(async (error) => {
+        // before migration 090: no look yet
+        if (error.code !== "42703") throw error;
+        return sql(`SELECT * FROM custom_role_requests WHERE user_id = $1 AND status <> 'cancelled' ORDER BY created_at DESC`, [req.user.id]);
+      });
       sendSuccess(res, { data: rows.map(toRequest) });
     } catch (error) {
       if (missingTable(error)) return sendSuccess(res, { data: [] });
@@ -140,6 +149,29 @@ roleRequestsMeRouter.post(
   }),
 );
 
+/**
+ * An approved person changes what their page shows (events, gallery, links …). The change waits for the team as a draft;
+ * the page keeps showing what was approved until the team approves the change.
+ */
+roleRequestsMeRouter.put("/:id/showcase", requireAuth, validate(showcaseInput), asyncHandler(async (req, res) => {
+  const [row] = await sql(`SELECT r.*, f.subtypes, f.showcase AS parts, f.name AS form_name FROM custom_role_requests r
+    JOIN profile_forms f ON f.id = r.form_id AND f.active
+    WHERE r.id::text = $1 AND r.user_id = $2 AND r.status = 'approved' AND r.submission IS NOT NULL`, [req.params.id, req.user.id]);
+  if (!row) throw ApiError.notFound("Only an approved role's page can be changed.");
+  const draft = { ...showcaseOf({ name: row.form_name, subtypes: row.subtypes, showcase: row.parts }, req.validated), sentAt: new Date().toISOString() };
+  const [saved] = await sql(`UPDATE custom_role_requests SET submission = (submission - 'showcaseReview') || jsonb_build_object('showcaseDraft', $2::jsonb)
+    WHERE id = $1 RETURNING *`, [row.id, JSON.stringify(draft)]);
+  sendSuccess(res, { message: "Sent to the team. Your page changes once they approve it.", data: toRequest(saved) });
+}));
+
+/** They take back changes still waiting for the team. */
+roleRequestsMeRouter.delete("/:id/showcase", requireAuth, asyncHandler(async (req, res) => {
+  const [saved] = await sql(`UPDATE custom_role_requests SET submission = submission - 'showcaseDraft'
+    WHERE id::text = $1 AND user_id = $2 AND submission ? 'showcaseDraft' RETURNING *`, [req.params.id, req.user.id]);
+  if (!saved) throw ApiError.notFound("No changes waiting to take back.");
+  sendSuccess(res, { message: "Changes taken back.", data: toRequest(saved) });
+}));
+
 roleRequestsMeRouter.delete(
   "/:id",
   requireAuth,
@@ -161,7 +193,8 @@ adminRoleRequestsRouter.get(
     try {
       const rows = await sql(
         `SELECT r.*, f.artist_group, u.full_name, u.email, u.mobile FROM custom_role_requests r LEFT JOIN profile_forms f ON f.id=r.form_id JOIN users u ON u.id = r.user_id
-          WHERE u.deleted_at IS NULL AND ($1 = 'all' OR r.status = $1) ORDER BY (r.status='pending') DESC, r.created_at DESC`,
+          WHERE u.deleted_at IS NULL AND ($1 = 'all' OR r.status = $1 OR ($1 = 'pending' AND r.submission ? 'showcaseDraft'))
+          ORDER BY (r.status='pending' OR r.submission ? 'showcaseDraft') DESC, r.created_at DESC`,
         [status],
       );
       sendSuccess(res, { data: rows.map(toRequest) });
@@ -185,6 +218,64 @@ adminRoleRequestsRouter.post("/:id/assign/:formId", asyncHandler(async (req,res)
     dedupeKey: "role-ready:" + row.id + ":" + row.assigned_form_id,
   }).catch(() => {});
   sendSuccess(res, { data: toRequest(row) });
+}));
+
+/* Hides or shows one item of what a person sent (an event, a photo, a video, a song, an achievement, a link), before or
+   after approval; the rest stays as it is. */
+const hideSchema = z.object({
+  part: z.enum([...SHOWCASE_LISTS, "socials"]),
+  id: z.string().trim().min(1).max(60),
+  hidden: z.boolean(),
+}).strict();
+
+adminRoleRequestsRouter.patch("/:id/showcase", validate(hideSchema), asyncHandler(async (req, res) => {
+  const { part, id, hidden } = req.validated;
+  const [row] = await sql(`SELECT * FROM custom_role_requests WHERE id::text = $1`, [req.params.id]);
+  const showcase = row?.submission?.showcase;
+  if (!showcase) throw ApiError.notFound("This request has nothing to show.");
+  if (part === "socials") {
+    if (!showcase.socials?.[id]) throw ApiError.notFound("No such link.");
+    const set = new Set(showcase.hiddenSocials ?? []);
+    if (hidden) set.add(id);
+    else set.delete(id);
+    showcase.hiddenSocials = [...set];
+  } else {
+    const item = (showcase[part] ?? []).find((x) => x.id === id);
+    if (!item) throw ApiError.notFound("No such item.");
+    item.hidden = hidden;
+  }
+  const [saved] = await sql(`UPDATE custom_role_requests SET submission = jsonb_set(submission, '{showcase}', $2::jsonb) WHERE id = $1 RETURNING *`, [row.id, JSON.stringify(showcase)]);
+  await sql(`INSERT INTO audit_logs (actor_id, action, entity, entity_id, detail) VALUES ($1, 'custom_role.showcase', 'custom_role_request', $2, $3::jsonb)`, [
+    req.user.id, row.id, JSON.stringify({ part, id, hidden }),
+  ]).catch(() => {});
+  sendSuccess(res, { message: hidden ? "Hidden from the website." : "Shown on the website.", data: toRequest(saved) });
+}));
+
+const draftDecisionSchema = z.object({ action: z.enum(["approve", "decline"]), note: z.string().trim().max(500).optional() }).strict();
+
+/** The team approves the changes a person made to their page (they go live) or declines them (the page stays as it was). */
+adminRoleRequestsRouter.patch("/:id/showcase-draft", validate(draftDecisionSchema), asyncHandler(async (req, res) => {
+  const { action, note } = req.validated;
+  const [row] = await sql(`SELECT * FROM custom_role_requests WHERE id::text = $1 AND status = 'approved'`, [req.params.id]);
+  const draft = row?.submission?.showcaseDraft;
+  if (!draft) throw ApiError.notFound("No changes are waiting on this profile.");
+  const review = { status: action === "approve" ? "approved" : "declined", note: note || null, at: new Date().toISOString() };
+  const submission = { ...row.submission, showcaseReview: review };
+  delete submission.showcaseDraft;
+  if (action === "approve") submission.showcase = carryHidden(draft, row.submission.showcase);
+  const [saved] = await sql(`UPDATE custom_role_requests SET submission = $2::jsonb WHERE id = $1 RETURNING *`, [row.id, JSON.stringify(submission)]);
+  await sql(`INSERT INTO audit_logs (actor_id, action, entity, entity_id, detail) VALUES ($1, $2, 'custom_role_request', $3, $4::jsonb)`, [
+    req.user.id, `custom_role.showcase_${action}`, row.id, JSON.stringify({ note: note || null }),
+  ]).catch(() => {});
+  await NotificationModel.notify(row.user_id, {
+    kind: action === "approve" ? "success" : "warning",
+    category: "system",
+    title: action === "approve" ? "Your page changes are live" : "Your page changes were not approved",
+    message: action === "approve" ? `The team approved the changes to your ${row.role} page.` : note || `The team could not approve the changes to your ${row.role} page this time.`,
+    link: "/profile#artist-page",
+    dedupeKey: `custom-role-showcase-${action}:${row.id}:${draft.sentAt ?? ""}`,
+  }).catch(() => {});
+  sendSuccess(res, { message: action === "approve" ? "Changes approved. Their page is updated." : "Changes declined.", data: toRequest(saved) });
 }));
 
 adminRoleRequestsRouter.patch(
