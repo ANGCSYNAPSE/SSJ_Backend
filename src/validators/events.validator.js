@@ -20,7 +20,7 @@ const count = z.number().int().min(0).max(100_000);
 export const AUDIENCES = ["all", "paid_devotees", "volunteers", "artists", "team"];
 const audienceTeam = z
   .object({
-    teams: z.array(z.enum(["management", "national", "international"])).max(3).default([]),
+    teams: z.array(z.enum(["management", "national", "international", "patrons"])).max(4).default([]),
     designationIds: z.array(z.string().uuid()).max(100).default([]),
     bodyId: z.string().uuid().nullable().default(null),
   })

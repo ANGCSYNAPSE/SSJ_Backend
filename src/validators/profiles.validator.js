@@ -50,12 +50,29 @@ export const MEMBER_BANDS = [
 ];
 
 /** Artists, dancers and musicians collect identical details. */
+/** An event on an artist's page: upcoming or past by its date. */
+const show = z.object({
+  id: z.string().trim().max(40).optional(),
+  name: z.string().trim().min(2, "Name the event.").max(150),
+  date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the event date."),
+  place: z.string().trim().min(2, "Write where it is.").max(200),
+  note: z.preprocess(blankToUndefined, z.string().trim().max(300).optional()),
+});
+
+/** A song, performance or piece of work on an artist's page, as a link. */
+const work = z.object({
+  id: z.string().trim().max(40).optional(),
+  title: z.string().trim().min(1, "Give it a title.").max(150),
+  url: z.string().trim().url("Enter a valid link.").max(500),
+});
+
 const performerProfile = z.object({
   dateOfBirth: optionalDate,
   gender: optionalChoice(GENDERS),
   city: text("Please enter your city.", 2, 100),
   state: text("Please choose your state.", 2, 100),
   profilePhoto: optionalUrl,
+  coverPhoto: optionalUrl,
   primarySpecialty: text("Please choose your primary specialty.", 2, 100),
   secondarySpecialty: optionalText(100),
   experience: z.enum(EXPERIENCE, { errorMap: () => ({ message: "Please choose your experience." }) }),
@@ -72,6 +89,8 @@ const performerProfile = z.object({
   travelWillingness: optionalChoice(TRAVEL),
   consentContact: z.boolean().default(false),
   workFiles: urlList(5),
+  shows: z.array(show).max(40).optional(),
+  playlist: z.array(work).max(30).optional(),
 });
 
 const templeProfile = z.object({

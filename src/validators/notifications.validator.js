@@ -41,7 +41,7 @@ export const audienceSchema = z.discriminatedUnion("mode", [
         interest: z.string().trim().max(80).optional(),
         // team members (an approved appointment): in any of these teams, holding any of these designations, in this body
         // or anywhere below it
-        teams: z.array(z.enum(["management", "national", "international"])).max(3).optional(),
+        teams: z.array(z.enum(["management", "national", "international", "patrons"])).max(4).optional(),
         designationIds: z.array(z.string().uuid()).max(100).optional(),
         bodyId: z.string().uuid().optional(),
       })

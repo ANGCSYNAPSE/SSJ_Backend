@@ -7,9 +7,9 @@ import { REQUIRED_FIELDS } from "../validators/profiles.validator.js";
  * (see migration 024); `jsonColumns` are the list-valued fields stored as JSONB.
  */
 const CATEGORY_CONFIG = {
-  artist: { table: "artists", jsonColumns: ["availableEvents", "regions", "workFiles", "missingFields"], person: true },
-  dancer: { table: "dancers", jsonColumns: ["availableEvents", "regions", "workFiles", "missingFields"], person: true },
-  musician: { table: "musicians", jsonColumns: ["availableEvents", "regions", "workFiles", "missingFields"], person: true },
+  artist: { table: "artists", jsonColumns: ["availableEvents", "regions", "workFiles", "shows", "playlist", "missingFields"], person: true },
+  dancer: { table: "dancers", jsonColumns: ["availableEvents", "regions", "workFiles", "shows", "playlist", "missingFields"], person: true },
+  musician: { table: "musicians", jsonColumns: ["availableEvents", "regions", "workFiles", "shows", "playlist", "missingFields"], person: true },
   temple: { table: "temples", jsonColumns: ["services", "gallery", "missingFields"], person: false },
   dharamshala: { table: "dharamshalas", jsonColumns: ["amenities", "propertyPhotos", "missingFields"], person: false },
   mandal: { table: "mandals", jsonColumns: ["sevaTypes", "missingFields"], person: false },
@@ -120,8 +120,8 @@ export async function findProfileWithAccount(category, id) {
  * private phone number) stays private until someone decides otherwise here.
  */
 const PERFORMER_PUBLIC = [
-  "city", "state", "profilePhoto", "primarySpecialty", "secondarySpecialty", "experience", "guruName", "bio", "portfolioLink",
-  "availableEvents", "regions", "honorarium", "travelWillingness", "workFiles",
+  "city", "state", "profilePhoto", "coverPhoto", "primarySpecialty", "secondarySpecialty", "experience", "guruName", "bio", "portfolioLink",
+  "availableEvents", "regions", "honorarium", "travelWillingness", "workFiles", "shows", "playlist",
 ];
 
 const PUBLIC_FIELDS = {

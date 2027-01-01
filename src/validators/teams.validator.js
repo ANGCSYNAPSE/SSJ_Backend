@@ -4,7 +4,7 @@ const id = z.string().uuid();
 const text = (max) => z.string().trim().max(max).nullable().optional().transform((v) => (v === undefined ? undefined : v || null));
 const list = (max, each = 200) => z.array(z.string().trim().min(1).max(each)).max(max);
 const rupees = z.number().int().min(0).max(100_000_000);
-export const TEAM_KEYS = ["management", "national", "international"];
+export const TEAM_KEYS = ["management", "national", "international", "patrons"];
 export const PAYMENT_METHODS = ["cash", "upi", "bank_transfer", "card", "cheque", "online_gateway", "other"];
 
 export const bodySchema = z
