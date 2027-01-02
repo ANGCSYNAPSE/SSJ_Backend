@@ -91,6 +91,18 @@ const performerProfile = z.object({
   workFiles: urlList(5),
   // the pictures on their card on the Artists page
   cardPhotos: urlList(6),
+  // their own questions on their Book form, asked after name, phone, date and place
+  bookingForm: z
+    .array(
+      z.object({
+        label: z.string().trim().min(2, "Write the question.").max(80),
+        type: z.enum(["text", "long", "number", "choice"]),
+        options: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
+        required: z.boolean().default(false),
+      }),
+    )
+    .max(4, "Add up to 4 questions.")
+    .optional(),
   shows: z.array(show).max(40).optional(),
   playlist: z.array(work).max(30).optional(),
 });

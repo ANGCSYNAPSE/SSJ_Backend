@@ -68,6 +68,7 @@ export function permissionFor(method, path, body = {}) {
     case "verification":
     case "volunteers":
     case "contact":
+    case "artist-enquiries":
       return need("registrations.review");
 
     case "notifications":
