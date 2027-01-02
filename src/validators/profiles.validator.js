@@ -89,6 +89,8 @@ const performerProfile = z.object({
   travelWillingness: optionalChoice(TRAVEL),
   consentContact: z.boolean().default(false),
   workFiles: urlList(5),
+  // the pictures on their card on the Artists page
+  cardPhotos: urlList(6),
   shows: z.array(show).max(40).optional(),
   playlist: z.array(work).max(30).optional(),
 });
